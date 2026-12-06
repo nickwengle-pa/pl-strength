@@ -178,6 +178,14 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now }) {
     );
     const uid = user.uid;
 
+    // Prove we can sign a token BEFORE changing anything about the account.
+    // If the project is not set up for it (the function's service account
+    // needs "Service Account Token Creator" on itself) this throws here, and
+    // an existing coach's password and role are left exactly as they were.
+    // The token actually returned is minted at the end, after the password
+    // change below, so it can never be older than the account's credentials.
+    await auth.createCustomToken(uid);
+
     const roleRef = db.collection("roles").doc(uid);
     const roleSnap = await roleRef.get();
     const existing = roleSnap.exists ? roleSnap.data() || {} : {};

@@ -118,6 +118,10 @@ describe("coachSignIn", () => {
       signInWithEmailAndPassword(auth, "coach-oldtimer@pl.strength", "2468coach!"),
       "auth/wrong-password"
     );
+
+    // And the token handed back still signs them in after that password change.
+    const cred = await signInWithCustomToken(auth, result.token);
+    assert.equal(cred.user.uid, legacy.user.uid);
   });
 
   test("too many wrong codes locks sign-in for a while, even with the right code", async () => {

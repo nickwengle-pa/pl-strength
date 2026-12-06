@@ -35,7 +35,7 @@ const result = spawnSync(
     "demo-pl-strength",
     "--only",
     "auth,firestore,functions",
-    "node --test --test-concurrency=1 --test-reporter=spec tests/rules.test.mjs tests/coachSignIn.test.mjs",
+    "node --test --test-concurrency=1 --test-reporter=spec tests/rules.test.mjs tests/coachSignIn.test.mjs tests/coachSignIn.unit.test.mjs",
   ],
   { cwd: root, stdio: "inherit" }
 );

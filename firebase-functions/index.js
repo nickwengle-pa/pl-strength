@@ -583,9 +583,11 @@ exports.coachSignIn = onCall(
       if (err instanceof CoachSignInError) {
         throw new HttpsError(err.code, err.message);
       }
+      // Not "message": the logger uses that key for its own text and would
+      // overwrite the real error.
       functions.logger.error("coachSignIn failed", {
-        code: err?.code ?? null,
-        message: err?.message ?? String(err),
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
       });
       throw new HttpsError("internal", "We Could Not Sign You In. Try Again In A Moment.");
     }
