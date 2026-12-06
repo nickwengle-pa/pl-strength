@@ -875,6 +875,37 @@ export type Profile = {
   shuttle?: number;
 };
 
+// Personal details a coach or athlete types in once (Profile page, Roster).
+// Code that rebuilds a profile from scratch, such as sign-in, must carry these
+// over; saveProfile leaves any of them it is not handed untouched.
+export const PROFILE_DETAIL_KEYS = [
+  "height",
+  "weight",
+  "graduationYear",
+  "dash40",
+  "benchRepsWeight",
+  "benchReps",
+  "broadJumpFt",
+  "broadJumpIn",
+  "verticalJump",
+  "threeCone",
+  "shuttle",
+] as const;
+
+export type ProfileDetails = Pick<Profile, (typeof PROFILE_DETAIL_KEYS)[number]>;
+
+export function carryProfileDetails(existing: Profile | null | undefined): ProfileDetails {
+  const details: ProfileDetails = {};
+  if (!existing) return details;
+  PROFILE_DETAIL_KEYS.forEach((key) => {
+    const value = existing[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      details[key] = value;
+    }
+  });
+  return details;
+}
+
 export type ReportPageSize = "letter" | "a4";
 export type ReportRangePreset = "last30" | "last60" | "season" | "custom";
 
@@ -1078,6 +1109,9 @@ const normalizeScalar = (
   value: unknown,
   options: { min?: number; max?: number; integer?: boolean } = {}
 ): number | undefined => {
+  // Number(null) and Number("") are 0, which would turn an empty box into a zero.
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string" && value.trim() === "") return undefined;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return undefined;
   const normalized = options.integer ? Math.floor(parsed) : parsed;
@@ -1664,7 +1698,13 @@ export async function loadProfileRemote(uid?: string): Promise<Profile | null> {
 
 export async function saveProfile(
   p: Profile,
-  options?: { skipLocal?: boolean; requireRemote?: boolean }
+  options?: {
+    skipLocal?: boolean;
+    requireRemote?: boolean;
+    // The team whose training numbers sit at the top level of `p`. Defaults to
+    // the team selected on this device.
+    activeTeam?: Team;
+  }
 ) {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -1684,7 +1724,7 @@ export async function saveProfile(
     typeof window !== "undefined" ? getStoredTeamSelection() : "";
   const activeTeam = resolveActiveTeam(
     { team: normalizedTeam, teamAnchor: normalizedAnchor, teamScopes: baseTeamScopes },
-    storedSelection
+    normalizeTeam(options?.activeTeam) ?? storedSelection
   );
   const resolvedTeam = normalizedAnchor ?? normalizedTeam ?? activeTeam;
   const mergedScopes = mergeTeamScopes(
@@ -1728,17 +1768,6 @@ export async function saveProfile(
     firstName: normalizedProfile.firstName || "",
     lastName: normalizedProfile.lastName || "",
     unit: normalizedProfile.unit || "lb",
-    height: normalizedHeight ?? null,
-    weight: normalizedWeight ?? null,
-    graduationYear: normalizedGraduationYear ?? null,
-    dash40: normalizeDash40(p.dash40) ?? null,
-    benchRepsWeight: normalizeBenchRepsWeight(p.benchRepsWeight) ?? null,
-    benchReps: normalizeBenchReps(p.benchReps) ?? null,
-    broadJumpFt: normalizeBroadJumpFt(p.broadJumpFt) ?? null,
-    broadJumpIn: normalizeBroadJumpIn(p.broadJumpIn) ?? null,
-    verticalJump: normalizeVerticalJump(p.verticalJump) ?? null,
-    threeCone: normalizeThreeCone(p.threeCone) ?? null,
-    shuttle: normalizeShuttle(p.shuttle) ?? null,
     team: normalizedProfile.team || null,
     tm: normalizedProfile.tm || {},
     oneRm: normalizedProfile.oneRm || {},
@@ -1747,6 +1776,26 @@ export async function saveProfile(
     updatedAt: serverTimestamp(),
     updatedBy: actorUid ?? normalizedProfile.uid ?? null,
   };
+  // A detail the caller did not hand over at all is left as stored. One that is
+  // present but empty (the Profile form clearing a box) is written as null.
+  const detailValues: Record<(typeof PROFILE_DETAIL_KEYS)[number], number | undefined> = {
+    height: normalizedHeight,
+    weight: normalizedWeight,
+    graduationYear: normalizedGraduationYear,
+    dash40: normalizeDash40(p.dash40),
+    benchRepsWeight: normalizeBenchRepsWeight(p.benchRepsWeight),
+    benchReps: normalizeBenchReps(p.benchReps),
+    broadJumpFt: normalizeBroadJumpFt(p.broadJumpFt),
+    broadJumpIn: normalizeBroadJumpIn(p.broadJumpIn),
+    verticalJump: normalizeVerticalJump(p.verticalJump),
+    threeCone: normalizeThreeCone(p.threeCone),
+    shuttle: normalizeShuttle(p.shuttle),
+  };
+  PROFILE_DETAIL_KEYS.forEach((key) => {
+    if (key in p) {
+      payload[key] = detailValues[key] ?? null;
+    }
+  });
   if (normalizedProfile.teamAnchor) {
     payload.teamAnchor = normalizedProfile.teamAnchor;
   }
@@ -1978,6 +2027,13 @@ export async function signInOrCreateAthleteAccount(
     existingProfile = await loadProfileRemote(uid);
   } catch (err) {
     console.warn("Failed to load existing profile before athlete save", err);
+    if (!createdAccount) {
+      // Saving now would write blank training maxes and weeks over the real ones.
+      throw new AthleteAuthError(
+        "profile/unavailable",
+        "We could not load the athlete profile. Check the connection and try again."
+      );
+    }
   }
 
   // Skip passcode uniqueness check - athletes are unique by name/email
@@ -2030,9 +2086,12 @@ export async function signInOrCreateAthleteAccount(
     equipment: normalizeEquipment(existingProfile?.equipment),
     currentWeek,
     currentCycle,
+    ...carryProfileDetails(existingProfile),
   };
 
-  await saveProfile(profile, { requireRemote: true });
+  // The numbers above belong to the team picked at sign-in, which is not yet
+  // this device's selected team.
+  await saveProfile(profile, { requireRemote: true, activeTeam: resolvedTeam });
 
   return {
     profile,
@@ -2110,6 +2169,13 @@ export async function createAthleteAccount(
     existingProfile = await loadProfileRemote(uid);
   } catch (err) {
     console.warn("Failed to load existing profile before athlete save", err);
+    if (!createdAccount) {
+      // Saving now would write blank training maxes and weeks over the real ones.
+      throw new AthleteAuthError(
+        "profile/unavailable",
+        "We could not load the athlete profile. Check the connection and try again."
+      );
+    }
   }
 
   const cleanupCreatedAccount = async () => {
@@ -2190,10 +2256,15 @@ export async function createAthleteAccount(
     equipment: normalizeEquipment(existingProfile?.equipment),
     currentWeek,
     currentCycle,
+    ...carryProfileDetails(existingProfile),
   };
 
   try {
-    await saveProfile(profile, { skipLocal: true, requireRemote: true });
+    await saveProfile(profile, {
+      skipLocal: true,
+      requireRemote: true,
+      activeTeam: resolvedTeam,
+    });
   } catch (err) {
     await cleanupCreatedAccount();
     throw err;
