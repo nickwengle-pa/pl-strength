@@ -21,7 +21,7 @@ When an admin removes a coach from the roster UI we write a document to `authDel
    firebase deploy --only functions:handleDeleteAuthUserQueue
    ```
 
-> The function runs on Node.js 20 and requires the default service account to have permission to delete Auth users (enabled by default in Firebase projects).
+> The functions run on Node.js 22 (Google retired the Node.js 20 runtime on 2026-10-30) and require the default service account to have permission to delete Auth users (enabled by default in Firebase projects).
 
 ## Behaviour
 
