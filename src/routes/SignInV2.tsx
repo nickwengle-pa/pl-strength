@@ -584,7 +584,7 @@ export default function SignInV2() {
                     value={passcode}
                     onChange={(e) => setPasscode(normalizeCoachPasscode(e.target.value))}
                     placeholder="FIREUP"
-                    maxLength={16}
+                    maxLength={32}
                     disabled={disabled}
                   />
                   <p className="font-v2-body text-v2-xs text-v2-ink-600 text-center">

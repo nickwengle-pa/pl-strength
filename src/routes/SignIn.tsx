@@ -609,7 +609,7 @@ const handleCoachSignIn = async (event: React.FormEvent) => {
                       value={passcode}
                       onChange={(e) => setPasscode(normalizeCoachPasscode(e.target.value))}
                       placeholder="FIREUP"
-                      maxLength={16}
+                      maxLength={32}
                       disabled={disabled}
                     />
                   </label>

@@ -31,7 +31,10 @@ const ATTEMPTS_COLLECTION = "coachSignInAttempts";
 const MAX_FAILED_ATTEMPTS = 10;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_NAME_LENGTH = 60;
+// The sign-in screens accept up to 32 characters; a longer code could never be
+// typed in full, so it is refused like a weak one.
 const MAX_CODE_LENGTH = 64;
+const MAX_TYPABLE_CODE_LENGTH = 32;
 const MIN_CODE_LENGTH = 6;
 const MAX_TEAM_SCOPES = 20;
 const MAX_TEAM_ID_LENGTH = 64;
@@ -100,6 +103,7 @@ const normalizeCode = (value) =>
 const isUsableCode = (code) =>
   typeof code === "string" &&
   code.length >= MIN_CODE_LENGTH &&
+  code.length <= MAX_TYPABLE_CODE_LENGTH &&
   /[A-Z]/.test(code) &&
   /[0-9]/.test(code) &&
   !/^(.)\1*$/.test(code) &&

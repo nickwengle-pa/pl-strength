@@ -280,5 +280,8 @@ describe("reading the caller's address", () => {
     assert.equal(isUsableCode("ABCDE"), false);
     assert.equal(isUsableCode("111111"), false);
     assert.equal(isUsableCode("123456"), false);
+    // The sign-in box takes 32 characters; a longer code could never be typed.
+    assert.equal(isUsableCode("A1".repeat(16)), true);
+    assert.equal(isUsableCode("A1".repeat(16) + "B"), false);
   });
 });
