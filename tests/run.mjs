@@ -1,0 +1,42 @@
+// Starts the Firebase emulators (Auth, Firestore, Functions) on a throwaway
+// "demo-" project and runs every *.test.mjs file against them. A demo project
+// cannot reach live Firebase, so this is safe to run at any time.
+//
+//   cd tests && npm install && npm test
+//
+// Needs Java 11+ for the Firestore emulator.
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..");
+
+// Test-only codes for the Functions emulator. The real ones live in Firebase
+// Secret Manager and are never written to disk.
+const secretFile = resolve(root, "firebase-functions/.secret.local");
+if (!existsSync(secretFile)) {
+  writeFileSync(secretFile, "COACH_PASSCODE=TESTCOACH\nADMIN_COACH_PASSCODE=TESTADMIN\n");
+}
+
+// firebase-functions/node_modules is committed from Windows, so its launcher
+// has no execute bit on macOS/Linux and the emulator cannot start it.
+try {
+  chmodSync(resolve(root, "firebase-functions/node_modules/.bin/firebase-functions"), 0o755);
+} catch {}
+
+const firebaseBin = resolve(here, "node_modules/.bin/firebase");
+const result = spawnSync(
+  firebaseBin,
+  [
+    "emulators:exec",
+    "--project",
+    "demo-pl-strength",
+    "--only",
+    "auth,firestore,functions",
+    "node --test --test-concurrency=1 --test-reporter=spec tests/rules.test.mjs tests/coachSignIn.test.mjs",
+  ],
+  { cwd: root, stdio: "inherit" }
+);
+process.exit(result.status ?? 1);

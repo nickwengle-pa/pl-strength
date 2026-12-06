@@ -1,0 +1,14 @@
+{
+  "name": "pl-strength-tests",
+  "private": true,
+  "type": "module",
+  "description": "Security tests. Run against local Firebase emulators; never touch a live project.",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0",
+    "firebase-tools": "^15.0.0"
+  }
+}

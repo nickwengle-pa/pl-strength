@@ -1,20 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  type AuthError,
-} from "firebase/auth";
+import { type AuthError } from "firebase/auth";
 import {
   AthleteAuthError,
   TEAM_DEFINITIONS,
   buildAthleteEmail,
-  ensureAdminRole,
-  ensureAnon,
-  ensureCoachRoleOnly,
+  COACH_REAUTH_NOTICE_KEY,
+  CoachSignInError,
+  signInCoachWithCode,
   fb,
   fetchCoachTeamScopes,
-  refreshRoles,
   getStoredTeamSelection,
   loadProfileRemote,
   normalizePasscodeDigits,
@@ -36,22 +31,6 @@ const updateDisplayNameCache = (name: string) => {
   }
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const waitForRoleSync = async (uid: string, expectAdmin: boolean): Promise<void> => {
-  // Poll to verify the role was actually written to Firestore
-  const maxAttempts = expectAdmin ? 6 : 4;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const roles = await refreshRoles(uid);
-    const hasRole = expectAdmin ? roles.includes("admin") : roles.includes("coach");
-    if (hasRole) {
-      return;
-    }
-    await delay(200 * (attempt + 1));
-  }
-  throw new Error(expectAdmin ? "admin-sync-failed" : "coach-sync-failed");
-};
-
 type Mode = "athlete" | "coach";
 
 type StatusMessage = { kind: "success" | "error"; text: string } | null;
@@ -60,18 +39,7 @@ function sanitizeName(value: string): string {
   return value.trim().replace(/\s+/g, " ");
 }
 
-const coachPasscodeFromEnv = (
-  import.meta.env.VITE_COACH_PASSCODE ?? "2468"
-)
-  .toString()
-  .trim();
-const adminCoachPasscodeFromEnv = (
-  import.meta.env.VITE_ADMIN_COACH_PASSCODE ?? "1357"
-)
-  .toString()
-  .trim();
 const normalizeCoachPasscode = (value: string) => value.trim().toUpperCase();
-const coachPassword = (code: string) => `${code}coach!`;
 const buildCoachEmail = (firstName: string, lastName: string): string => {
   const canonical = `${firstName}${lastName}`.toLowerCase().replace(/[^a-z]/g, "");
   return `coach-${canonical}@pl.strength`;
@@ -97,6 +65,23 @@ export default function SignIn() {
   const [message, setMessage] = useState<StatusMessage>(null);
 
   const auth = fb.auth;
+
+  // A coach who was signed in before sign-in moved to the server is sent back
+  // here once (see resolveRolesFromDoc in lib/db). Tell them why.
+  useEffect(() => {
+    let flagged = false;
+    try {
+      flagged = window.sessionStorage.getItem(COACH_REAUTH_NOTICE_KEY) === "1";
+      if (flagged) window.sessionStorage.removeItem(COACH_REAUTH_NOTICE_KEY);
+    } catch {}
+    if (!flagged) return;
+    chooseSignInMode("coach");
+    setMessage({
+      kind: "success",
+      text: "Coach Sign-In Was Updated. Enter Your Name And The Coach Code Once More.",
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const initial = searchParams.get("mode");
@@ -305,14 +290,6 @@ const handleCoachSignIn = async (event: React.FormEvent) => {
     setMessage({ kind: "error", text: "Firebase Auth Is Unavailable." });
     return;
   }
-  if (!coachPasscodeFromEnv) {
-    setMessage({
-      kind: "error",
-      text: "Coach Passcode Is Not Configured. Ask An Admin To Set VITE_COACH_PASSCODE.",
-    });
-    return;
-  }
-
   const safeFirst = sanitizeName(firstName);
   const safeLast = sanitizeName(lastName);
   if (!safeFirst || !safeLast) {
@@ -323,112 +300,36 @@ const handleCoachSignIn = async (event: React.FormEvent) => {
     setMessage({ kind: "error", text: "Select Your Team Before Signing In." });
     return;
   }
-
-  const email = buildCoachEmail(safeFirst, safeLast);
   const entered = normalizeCoachPasscode(passcode);
   if (!entered) {
     setMessage({ kind: "error", text: "Enter The Coach Passcode." });
     return;
   }
-  const expected = normalizeCoachPasscode(coachPasscodeFromEnv);
-  const adminExpected = adminCoachPasscodeFromEnv
-    ? normalizeCoachPasscode(adminCoachPasscodeFromEnv)
-    : null;
-  const isAdminOverride = adminExpected ? entered === adminExpected : false;
-
-  if (entered !== expected && !isAdminOverride) {
-    setMessage({
-      kind: "error",
-      text: "That Passcode Does Not Match. Check With Your Admin For The Current Coach Code.",
-    });
-    return;
-  }
 
   setSubmitting(true);
   setMessage(null);
-  const standardPassword = coachPassword(expected);
-  const enteredPassword = coachPassword(entered);
-  const password = isAdminOverride ? standardPassword : enteredPassword;
-  let userUid: string | undefined;
 
+  // The server checks the code, grants the role and signs the coach in.
+  let userUid: string;
+  let isAdminOverride: boolean;
   try {
-    await signInWithEmailAndPassword(auth, email, password);
-    userUid = auth.currentUser?.uid ?? undefined;
+    const result = await signInCoachWithCode({
+      firstName: safeFirst,
+      lastName: safeLast,
+      code: entered,
+    });
+    userUid = result.uid;
+    isAdminOverride = result.isAdmin;
   } catch (err: any) {
-    const error = err as AuthError;
-    const shouldCreate =
-      error.code === "auth/user-not-found" || error.code === "auth/invalid-credential";
-
-    if (shouldCreate) {
-      try {
-        const cred = await createUserWithEmailAndPassword(auth, email, password);
-        userUid = cred.user.uid;
-      } catch (createErr: any) {
-        const code = (createErr as AuthError)?.code;
-        if (code === "auth/email-already-in-use") {
-          try {
-            const cred = await signInWithEmailAndPassword(auth, email, password);
-            userUid = cred.user.uid;
-          } catch (retryErr: any) {
-            const text =
-              (retryErr as AuthError)?.message ??
-              "We Could Not Sign You In With The Existing Coach Account. Ask An Admin To Reset The Coach Passcode.";
-            setMessage({ kind: "error", text });
-            setSubmitting(false);
-            return;
-          }
-        } else {
-          const text = createErr?.message ?? "We Could Not Create The Account.";
-          setMessage({ kind: "error", text });
-          setSubmitting(false);
-          return;
-        }
-      }
-    } else if (error.code === "auth/wrong-password") {
-      setMessage({
-        kind: "error",
-        text: "Passcode Does Not Match. Ask Your Admin For The Current Coach Code.",
-      });
-      setSubmitting(false);
-      return;
-    } else {
-      setMessage({
-        kind: "error",
-        text: error.message ?? "We Could Not Sign You In.",
-      });
-      setSubmitting(false);
-      return;
-    }
-  }
-
-  if (!userUid) {
-    setSubmitting(false);
-    return;
-  }
-
-  try {
-    await ensureAnon();
-  } catch (err) {
-    console.warn("Failed to confirm Firebase auth state", err);
-  }
-
-  try {
-    if (isAdminOverride) {
-      await ensureAdminRole();
-    } else {
-      await ensureCoachRoleOnly();
-    }
-    await waitForRoleSync(userUid, isAdminOverride);
-  } catch (err: any) {
-    console.warn("Failed to ensure coach/admin role", err);
     setMessage({
       kind: "error",
-      text: isAdminOverride
-        ? "Signed In, But We Could Not Confirm Admin Access. Try The Admin Code Again Or Contact Support."
-        : "Signed In, But We Could Not Update Coach Permissions In Firestore. Ask An Admin To Confirm Firebase Configuration.",
+      text:
+        err instanceof CoachSignInError
+          ? err.message
+          : err?.message ?? "We Could Not Sign You In.",
     });
     setSubmitting(false);
-    return; // Don't proceed if role setup failed - user needs to retry
+    return;
   }
 
   let allowedTeams: Team[] = [];
@@ -441,7 +342,7 @@ const handleCoachSignIn = async (event: React.FormEvent) => {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data() as RolesDocument;
-      const history = data.accessHistory?.[entered];
+      const history = data.accessHistory?.[isAdminOverride ? "admin" : "coach"];
       if (history && history.teamScopes && history.teamScopes.length > 0) {
         allowedTeams = history.teamScopes as Team[];
         // If current team is valid, add it if not present

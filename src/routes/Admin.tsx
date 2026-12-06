@@ -162,7 +162,7 @@ export default function Admin() {
             <div key={entry.code} className="rounded-xl border border-gray-200 bg-white p-3 space-y-1">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                 <span className="font-medium text-gray-900">
-                  {entry.code === "1357" ? "Admin Access" : "Coach Access"}
+                  {entry.roles?.includes("admin") ? "Admin Access" : "Coach Access"}
                 </span>
                 <span className="text-xs text-gray-500">
                   Last Used: {new Date(entry.lastUsed.toMillis()).toLocaleDateString()}

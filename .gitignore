@@ -17,3 +17,8 @@ node_modules/
 .vs/
 .DS_Store
 Thumbs.db
+
+# Emulator test secrets and logs (test values only; real codes live in
+# Firebase Secret Manager)
+.secret.local
+*-debug.log

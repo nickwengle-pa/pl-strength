@@ -1,5 +1,4 @@
 rules_version = '2';
-// Updated to allow coach role documents with teamScopes
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -19,9 +18,14 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/roles/$(uid));
     }
 
+    // A role only counts when the role document was written by the coachSignIn
+    // Cloud Function (it stamps serverAuth: true). Browsers cannot set that
+    // field, so a role document someone wrote for themselves under the old
+    // rules grants nothing.
     function docHasRole(doc, role) {
-      return (doc.data.roles is list && doc.data.roles.hasAny([role]))
-        || (doc.data.role is string && doc.data.role == role);
+      return doc.data.get("serverAuth", false) == true
+        && doc.data.roles is list
+        && doc.data.roles.hasAny([role]);
     }
 
     function hasRole(uid, role) {
@@ -36,53 +40,20 @@ service cloud.firestore {
       return isSignedIn() && hasRole(request.auth.uid, "admin");
     }
 
-    function allowedRoleKeys() {
-      return ["roles", "teamScopes", "teamAnchor", "updatedAt", "accessHistory"];
+    // The only fields a coach may change on their own role document: which
+    // teams they are looking at, and the sign-in history shown on the Admin
+    // page. Never roles, never serverAuth.
+    function selfEditableRoleKeys() {
+      return ["teamScopes", "teamAnchor", "updatedAt", "accessHistory"];
     }
 
-    function hasCoachPayload() {
-      return request.resource.data.roles is list
-        && request.resource.data.roles.size() == 1
-        && request.resource.data.roles.hasOnly(["coach"]);
-    }
-
-    function hasAdminPayload() {
-      return request.resource.data.roles is list
-        && request.resource.data.roles.size() == 2
-        && request.resource.data.roles.hasOnly(["admin", "coach"])
-        && request.resource.data.roles.hasAll(["admin", "coach"]);
-    }
-
-    function optionalTeamScopesAreList() {
-      return request.resource.data.keys().hasAny(["teamScopes"])
-        ? request.resource.data.teamScopes is list
-        : true;
-    }
-
-    function optionalAccessHistoryIsMap() {
-      return request.resource.data.keys().hasAny(["accessHistory"])
-        ? request.resource.data.accessHistory is map
-        : true;
-    }
-
-    function isCoachRoleDoc(uid) {
-      return rolesDocExists(uid) && docHasRole(rolesDoc(uid), "coach");
-    }
-
-    // Simplified: just check the roles array is valid for coach-only
-    function coachSelfWrite(uid) {
-      return isSelf(uid)
-        && optionalTeamScopesAreList()
-        && optionalAccessHistoryIsMap()
-        && hasCoachPayload();
-    }
-
-    // Simplified: just check the roles array is valid for admin+coach
-    function adminBootstrap(uid) {
-      return isSelf(uid)
-        && optionalTeamScopesAreList()
-        && optionalAccessHistoryIsMap()
-        && hasAdminPayload();
+    function selfRoleEdit() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(selfEditableRoleKeys())
+        && (!("teamScopes" in request.resource.data)
+            || request.resource.data.teamScopes is list)
+        && (!("accessHistory" in request.resource.data)
+            || request.resource.data.accessHistory is map);
     }
 
     function defaultTeamScopes() {
@@ -107,11 +78,18 @@ service cloud.firestore {
 
     match /roles/{uid} {
       allow read: if isSignedIn() && (isSelf(uid) || isCoach() || isAdmin());
-      // Allow self-write for coach or admin bootstrap (admin requires correct passcode in app)
-      allow update: if (isSelf(uid) && (coachSelfWrite(uid) || adminBootstrap(uid))) || isAdmin();
-      // Allow create for coach self-signup or admin bootstrap
-      allow create: if (isSelf(uid) && (coachSelfWrite(uid) || adminBootstrap(uid))) || isAdmin();
+      // Roles are granted by the coachSignIn Cloud Function, which checks the
+      // coach/admin code on the server and writes with the Admin SDK (rules do
+      // not apply to it). No browser can create a role document or change
+      // anyone's roles, including an admin's browser.
+      allow create: if false;
+      allow update: if isSelf(uid) && selfRoleEdit();
       allow delete: if isAdmin();
+    }
+
+    // Wrong-code counters for coachSignIn. Server only.
+    match /coachSignInAttempts/{id} {
+      allow read, write: if false;
     }
 
     match /athleteCodes/{code} {

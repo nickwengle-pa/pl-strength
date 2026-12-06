@@ -2,9 +2,12 @@ import {
   AuthError,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
   type UserCredential,
 } from "firebase/auth";
+import { getFunctions, httpsCallable } from "firebase/functions";
 import {
   addDoc,
   collection,
@@ -1373,33 +1376,60 @@ const maybeRepairLegacyRoleDoc = async (
   data: any
 ) => {
   if (!database) return;
-  const storedRoles = sanitizeRoleArray(data?.roles);
-  const needsRoleRepair =
-    normalizedRoles.length > 0 && !rolesMatch(storedRoles, normalizedRoles);
-
+  // Roles themselves are only ever written by the coachSignIn Cloud Function;
+  // Firestore rules reject a browser that tries. Team scopes are still ours
+  // to fill in.
   const storedScopes = sanitizeTeamScopeArray(data?.teamScopes);
   const needsTeamScopeRepair =
     storedScopes.length === 0 &&
     (normalizedRoles.includes("coach") || normalizedRoles.includes("admin"));
 
-  if (!needsRoleRepair && !needsTeamScopeRepair) return;
-
-  const payload: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
-  };
-
-  if (needsRoleRepair) {
-    payload.roles = normalizedRoles;
-  }
-  if (needsTeamScopeRepair) {
-    payload.teamScopes = deriveFallbackTeamScopes(data);
-  }
+  if (!needsTeamScopeRepair) return;
 
   try {
-    await setDoc(roleRef(database, uid), payload, { merge: true });
+    await setDoc(
+      roleRef(database, uid),
+      {
+        updatedAt: serverTimestamp(),
+        teamScopes: deriveFallbackTeamScopes(data),
+      },
+      { merge: true }
+    );
   } catch (err) {
     console.warn("Failed to repair legacy role doc", err);
   }
+};
+
+/**
+ * Session-storage flag read by the sign-in screens to explain why a coach was
+ * sent back to sign in.
+ */
+export const COACH_REAUTH_NOTICE_KEY = "pl-strength-coach-reauth";
+
+/**
+ * Roles count only when the role document was written by the coachSignIn
+ * Cloud Function, which stamps `serverAuth: true` (Firestore rules enforce the
+ * same thing). A coach who was already signed in when that change shipped
+ * still has an old-style document: sign them out so they type the coach code
+ * once more and get a server-issued role.
+ */
+const resolveRolesFromDoc = (
+  auth: FirebaseHandles["auth"] | undefined,
+  uid: string,
+  data: any
+): string[] => {
+  const roles = normalizeRoles(data);
+  if (data?.serverAuth === true) return roles;
+  const claimsStaffRole = roles.includes("coach") || roles.includes("admin");
+  if (claimsStaffRole && auth?.currentUser?.uid === uid) {
+    try {
+      window.sessionStorage.setItem(COACH_REAUTH_NOTICE_KEY, "1");
+    } catch {}
+    void firebaseSignOut(auth).catch((err) =>
+      console.warn("Failed to sign out legacy coach session", err)
+    );
+  }
+  return roles.filter((role) => role !== "coach" && role !== "admin");
 };
 
 const normalizeRoles = (raw: any): string[] => {
@@ -1444,7 +1474,7 @@ async function fetchRoles(): Promise<string[]> {
     try {
       const snap = await getDoc(roleRef(database, uid));
       const data = snap.data();
-      const roles = snap.exists() ? normalizeRoles(data) : [];
+      const roles = snap.exists() ? resolveRolesFromDoc(auth, uid, data) : [];
       applyRoleCache(roles);
       if (snap.exists()) {
         await maybeRepairLegacyRoleDoc(database, uid, roles, data);
@@ -1469,30 +1499,11 @@ export async function refreshRoles(targetUid?: string): Promise<string[]> {
   }
   const snap = await getDoc(roleRef(database, uid));
   const data = snap.data();
-  const roles = snap.exists() ? normalizeRoles(data) : [];
+  const roles = snap.exists() ? resolveRolesFromDoc(auth, uid, data) : [];
   applyRoleCache(roles);
   if (snap.exists()) {
     await maybeRepairLegacyRoleDoc(database, uid, roles, data);
   }
-  return roles;
-}
-
-async function setCurrentUserRoles(nextRoles: string[]): Promise<string[]> {
-  const handles = resolveHandles();
-  const auth = handles?.auth;
-  const database = handles?.db;
-  const uid = auth?.currentUser?.uid;
-  if (!database || !uid) return [];
-
-  const roles = canonicalizeRoles(nextRoles);
-
-  const payload: Record<string, any> = {
-    roles,
-    updatedAt: serverTimestamp(),
-  };
-
-  await setDoc(roleRef(database, uid), payload, { merge: true });
-  applyRoleCache(roles);
   return roles;
 }
 
@@ -4368,112 +4379,81 @@ export function resetRoleCache() {
   rolePromise = null;
 }
 
-export async function ensureRole(role: string): Promise<void> {
-  const normalized = role.toLowerCase();
-  const roles = await fetchRoles();
-  if (roles.includes(normalized)) return;
-  const updatedRoles = await setCurrentUserRoles([...roles, normalized]);
-  if (!updatedRoles.length) {
-    applyRoleCache([...roles, normalized]);
+export class CoachSignInError extends Error {
+  constructor(public readonly code: string, message: string) {
+    super(message);
+    this.name = "CoachSignInError";
   }
 }
 
-export async function ensureCoachRole(): Promise<void> {
-  await ensureRole("coach");
-}
+export type CoachSignInResult = {
+  uid: string;
+  roles: string[];
+  isAdmin: boolean;
+};
 
-const rolesEqual = (a: string[], b: string[]): boolean =>
-  a.length === b.length && a.every((value, index) => value === b[index]);
+const COACH_SIGN_IN_MESSAGES: Record<string, string> = {
+  "functions/not-found":
+    "Coach Sign-In Is Not Set Up Yet. Ask Your Admin To Deploy The Sign-In Function.",
+  "functions/unavailable": "We Could Not Reach The Server. Check Your Connection And Try Again.",
+  "functions/deadline-exceeded": "The Server Took Too Long. Try Again.",
+};
 
-export async function ensureCoachRoleOnly(): Promise<void> {
+/**
+ * Coach / admin sign-in. The code is checked on the server (the coachSignIn
+ * Cloud Function), which also writes the role document and hands back a
+ * sign-in token. The code is never compared, stored or derived in the browser.
+ */
+export async function signInCoachWithCode(options: {
+  firstName: string;
+  lastName: string;
+  code: string;
+}): Promise<CoachSignInResult> {
   const handles = resolveHandles();
   const auth = handles?.auth;
-  const database = handles?.db;
-  const uid = auth?.currentUser?.uid;
-  if (!database || !uid) return;
-
-  const ref = roleRef(database, uid);
-  const snap = await getDoc(ref);
-  const existing = snap.exists() ? snap.data() as RolesDocument : null;
-  const roles = await fetchRoles();
-
-  // Remove admin role if present
-  const filtered = roles.filter((role) => role !== "admin");
-  if (!filtered.includes("coach")) {
-    filtered.push("coach");
+  const app = handles?.app;
+  if (!auth || !app) {
+    throw new CoachSignInError("auth/unavailable", "Firebase Auth Is Unavailable.");
   }
 
-  // Only update if roles changed
-  if (rolesEqual(filtered, roles)) return;
+  let data: { token?: string; uid?: string; roles?: string[]; isAdmin?: boolean };
+  try {
+    const call = httpsCallable<
+      { firstName: string; lastName: string; code: string },
+      typeof data
+    >(getFunctions(app), "coachSignIn");
+    data = (await call(options)).data;
+  } catch (err: any) {
+    const code = typeof err?.code === "string" ? err.code : "functions/unknown";
+    // Messages thrown deliberately by the function are written for coaches.
+    const serverWorded =
+      code === "functions/permission-denied" ||
+      code === "functions/invalid-argument" ||
+      code === "functions/failed-precondition" ||
+      code === "functions/resource-exhausted";
+    throw new CoachSignInError(
+      code,
+      (serverWorded && err?.message) ||
+        COACH_SIGN_IN_MESSAGES[code] ||
+        "We Could Not Sign You In. Try Again In A Moment."
+    );
+  }
 
-  // Build update payload preserving history
-  const payload: Record<string, unknown> = {
-    roles: filtered,
-    updatedAt: serverTimestamp(),
+  if (!data?.token) {
+    throw new CoachSignInError("functions/internal", "We Could Not Sign You In. Try Again In A Moment.");
+  }
+
+  const credential = await signInWithCustomToken(auth, data.token);
+  const roles = canonicalizeRoles(Array.isArray(data.roles) ? data.roles : []);
+  roleCache = null;
+  applyRoleCache(roles);
+  return {
+    uid: credential.user.uid,
+    roles,
+    isAdmin: roles.includes("admin"),
   };
-
-  // Don't include teamScopes in initial write - let updateCoachTeamScope handle it
-  // Only preserve existing teamScopes if document already exists
-  if (existing?.teamScopes && existing.teamScopes.length > 0) {
-    payload.teamScopes = existing.teamScopes;
-  }
-  
-  // Only include teamAnchor if it exists
-  if (existing?.teamAnchor) {
-    payload.teamAnchor = existing.teamAnchor;
-  }
-  
-  // Build accessHistory properly as a nested object
-  const existingHistory = existing?.accessHistory ?? {};
-  payload.accessHistory = {
-    ...existingHistory,
-    "2468": {
-      roles: ["coach"],
-      teamScopes: existing?.teamScopes || [],
-      teamAnchor: existing?.teamAnchor ?? null,
-      lastUsed: serverTimestamp()
-    }
-  };
-
-  await setDoc(ref, payload, { merge: true });
-  applyRoleCache(filtered);
 }
 
-export async function ensureAdminRole(): Promise<void> {
-  const handles = resolveHandles();
-  const auth = handles?.auth;
-  const database = handles?.db;
-  const uid = auth?.currentUser?.uid;
-  if (!database || !uid) return;
-
-  const ref = roleRef(database, uid);
-  const snap = await getDoc(ref);
-  const existing = snap.exists() ? snap.data() as RolesDocument : null;
-  const roles = await fetchRoles();
-  
-  // If already admin, just ensure coach role
-  if (roles.includes("admin")) {
-    if (!roles.includes("coach")) {
-      const updated = await setCurrentUserRoles([...roles, "coach"]);
-      if (!updated.length) {
-        applyRoleCache([...roles, "coach"]);
-      }
-    }
-    return;
-  }
-
-  // Combine roles for admin - minimal payload
-  const combined = ["admin", "coach"];
-  
-  // Build minimal update payload
-  const payload: Record<string, unknown> = {
-    roles: combined,
-    updatedAt: serverTimestamp(),
-  };
-
-  await setDoc(ref, payload, { merge: true });
-  applyRoleCache(combined);
-}
 
 export type Lift = "bench" | "squat" | "deadlift";
 type Week = 1 | 2 | 3;
