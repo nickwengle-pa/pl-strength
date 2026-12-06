@@ -2,7 +2,7 @@
   "name": "pl-strength-functions",
   "private": true,
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "scripts": {
     "migrate:teams": "node scripts/migrate-team-data.js"

@@ -6,6 +6,13 @@ const { FieldValue, getFirestore } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
 const functions = require("firebase-functions");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { defineSecret } = require("firebase-functions/params");
+const {
+  CoachSignInError,
+  clientAddressFromRequest,
+  createCoachSignIn,
+} = require("./coachSignIn");
 
 // Initialize the Admin SDK once per process.
 initializeApp();
@@ -540,5 +547,62 @@ exports.weeklyBackup = onSchedule(
     }
 
     functions.logger.info(`Weekly backup complete: ${fileName}`);
+  }
+);
+
+// Coach / admin sign-in.
+//
+// The sign-in screen sends the coach's name and the shared code they typed.
+// The codes live in Secret Manager (never in the web bundle); this function
+// checks the code, writes roles/{uid} with the Admin SDK and returns a custom
+// token. Firestore rules no longer let a browser write its own role, so this
+// is the only way to become a coach or admin.
+//
+// Set the codes once per project (and again whenever you want to change them):
+//   firebase functions:secrets:set COACH_PASSCODE --project pl-strength
+//   firebase functions:secrets:set ADMIN_COACH_PASSCODE --project pl-strength
+const COACH_PASSCODE = defineSecret("COACH_PASSCODE");
+const ADMIN_COACH_PASSCODE = defineSecret("ADMIN_COACH_PASSCODE");
+
+const runCoachSignIn = createCoachSignIn({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getCodes: () => ({
+    coach: COACH_PASSCODE.value(),
+    admin: ADMIN_COACH_PASSCODE.value(),
+  }),
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
+exports.coachSignIn = onCall(
+  {
+    secrets: [COACH_PASSCODE, ADMIN_COACH_PASSCODE],
+    // A school has a handful of coaches; keep a runaway caller cheap.
+    maxInstances: 5,
+  },
+  async (request) => {
+    try {
+      // Not request.rawRequest.ip: that one is whatever the caller put in the
+      // X-Forwarded-For header. See clientAddressFromRequest.
+      return await runCoachSignIn(request.data, {
+        ip: clientAddressFromRequest(request.rawRequest),
+      });
+    } catch (err) {
+      if (err instanceof CoachSignInError) {
+        if (err.code === "permission-denied" || err.code === "resource-exhausted") {
+          // No code, name or address: just enough to see guessing in the logs.
+          functions.logger.warn("coachSignIn rejected", { reason: err.code });
+        }
+        throw new HttpsError(err.code, err.message);
+      }
+      // Not "message": the logger uses that key for its own text and would
+      // overwrite the real error.
+      functions.logger.error("coachSignIn failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "We Could Not Sign You In. Try Again In A Moment.");
+    }
   }
 );

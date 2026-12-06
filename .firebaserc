@@ -1,5 +1,6 @@
 {
   "projects": {
+    "default": "pl-strength",
     "update": "strength-80f83"
   },
   "targets": {},

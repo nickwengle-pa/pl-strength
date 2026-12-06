@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_COACH_PASSCODE?: string;
-  readonly VITE_ADMIN_COACH_PASSCODE?: string;
+  /** "1" points the app at local Firebase emulators (dev only). */
+  readonly VITE_USE_EMULATORS?: string;
   readonly VITE_FIREBASE_API_KEY?: string;
   readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
   readonly VITE_FIREBASE_PROJECT_ID?: string;

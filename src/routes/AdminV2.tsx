@@ -240,7 +240,7 @@ export default function AdminV2() {
                   <div className="flex items-center gap-3">
                     <div className="h-px w-4 bg-v2-warn-600" />
                     <span className="font-v2-heading text-xs uppercase tracking-[0.18em] text-v2-ink-50">
-                      {entry.code === "1357" ? "Admin Access" : "Coach Access"}
+                      {entry.roles?.includes("admin") ? "Admin Access" : "Coach Access"}
                     </span>
                   </div>
                   <span className="font-v2-mono tabular-nums text-xs text-v2-ink-500">

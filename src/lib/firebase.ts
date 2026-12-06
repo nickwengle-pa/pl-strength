@@ -1,6 +1,7 @@
 import { getApps, initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { connectAuthEmulator, getAuth } from "firebase/auth";
+import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 import { getStorage } from "firebase/storage";
 
 export type FirebaseHandles = {
@@ -41,9 +42,21 @@ const resolveConfig = (): Record<string, any> | null => {
   return null;
 };
 
+// Local testing only: `VITE_USE_EMULATORS=1 npm run dev` talks to the Firebase
+// emulators instead of the live project. Vite replaces this at build time, so
+// none of the emulator wiring ships in the production bundle.
+const USE_EMULATORS =
+  import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === "1";
+// "demo-" projects can never reach live Firebase, even by mistake.
+export const EMULATOR_PROJECT_ID = "demo-pl-strength";
+
 export function tryInitFirebase(): FirebaseHandles | null {
   if (cached) return cached;
-  const cfg = resolveConfig();
+  const resolved = resolveConfig();
+  const cfg =
+    resolved && USE_EMULATORS
+      ? { ...resolved, projectId: EMULATOR_PROJECT_ID }
+      : resolved;
   if (!cfg?.apiKey || !cfg.projectId) return null;
   try {
     const existing = getApps().find((app) => app.name === "[DEFAULT]");
@@ -54,6 +67,11 @@ export function tryInitFirebase(): FirebaseHandles | null {
       db: getFirestore(app),
       storage: getStorage(app),
     };
+    if (USE_EMULATORS && !existing) {
+      connectAuthEmulator(cached.auth, "http://127.0.0.1:9099", { disableWarnings: true });
+      connectFirestoreEmulator(cached.db, "127.0.0.1", 8080);
+      connectFunctionsEmulator(getFunctions(app), "127.0.0.1", 5001);
+    }
     return cached;
   } catch (err) {
     console.warn("Firebase init failed", err);
@@ -68,11 +86,18 @@ export function resetFirebaseCache() {
 
 export function getSecondaryAuth(): ReturnType<typeof getAuth> | null {
   if (cachedSecondaryAuth) return cachedSecondaryAuth;
-  const cfg = resolveConfig();
+  const resolved = resolveConfig();
+  const cfg =
+    resolved && USE_EMULATORS
+      ? { ...resolved, projectId: EMULATOR_PROJECT_ID }
+      : resolved;
   if (!cfg?.apiKey || !cfg.projectId) return null;
 
   const existing = getApps().find((app) => app.name === SECONDARY_APP_NAME);
   const app = existing ?? initializeApp(cfg, SECONDARY_APP_NAME);
   cachedSecondaryAuth = getAuth(app);
+  if (USE_EMULATORS && !existing) {
+    connectAuthEmulator(cachedSecondaryAuth, "http://127.0.0.1:9099", { disableWarnings: true });
+  }
   return cachedSecondaryAuth;
 }
