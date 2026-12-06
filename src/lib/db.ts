@@ -1418,7 +1418,7 @@ const STAFF_ROLES = ["admin", "coach"];
 const staffRolesFromSession = async (
   auth: FirebaseHandles["auth"] | undefined,
   uid: string
-): Promise<string[]> => {
+): Promise<string[] | null> => {
   const user = auth?.currentUser;
   if (!user || user.uid !== uid) return [];
   try {
@@ -1426,8 +1426,10 @@ const staffRolesFromSession = async (
     if (token.signInProvider !== "custom") return [];
     return STAFF_ROLES.filter((role) => token.claims?.[role] === true);
   } catch (err) {
+    // Usually a device with no signal whose session needs refreshing. That is
+    // "could not check", not "the server said no".
     console.warn("Failed to read session roles", err);
-    return [];
+    return null;
   }
 };
 
@@ -1455,6 +1457,14 @@ const resolveRolesFromDoc = async (
   const isCoachAccount = (user.email ?? "").toLowerCase().startsWith("coach-");
   // The sign-in may have been replaced while the token was being read.
   if (auth?.currentUser?.uid !== uid) return [];
+  if (sessionStaff === null) {
+    // Could not check (offline). Never sign a coach out over that: keep what
+    // the document says for a coach account so the screens stay put. This is
+    // display only; the rules still decide what any request may read or write.
+    return isCoachAccount
+      ? documentRoles
+      : documentRoles.filter((role) => !STAFF_ROLES.includes(role));
+  }
   if (documentClaimsStaff && sessionStaff.length === 0 && isCoachAccount) {
     try {
       window.sessionStorage.setItem(COACH_REAUTH_NOTICE_KEY, "1");
