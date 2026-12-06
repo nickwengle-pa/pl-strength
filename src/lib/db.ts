@@ -1109,6 +1109,9 @@ const normalizeScalar = (
   value: unknown,
   options: { min?: number; max?: number; integer?: boolean } = {}
 ): number | undefined => {
+  // Number(null) and Number("") are 0, which would turn an empty box into a zero.
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string" && value.trim() === "") return undefined;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return undefined;
   const normalized = options.integer ? Math.floor(parsed) : parsed;
@@ -1695,7 +1698,13 @@ export async function loadProfileRemote(uid?: string): Promise<Profile | null> {
 
 export async function saveProfile(
   p: Profile,
-  options?: { skipLocal?: boolean; requireRemote?: boolean }
+  options?: {
+    skipLocal?: boolean;
+    requireRemote?: boolean;
+    // The team whose training numbers sit at the top level of `p`. Defaults to
+    // the team selected on this device.
+    activeTeam?: Team;
+  }
 ) {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -1715,7 +1724,7 @@ export async function saveProfile(
     typeof window !== "undefined" ? getStoredTeamSelection() : "";
   const activeTeam = resolveActiveTeam(
     { team: normalizedTeam, teamAnchor: normalizedAnchor, teamScopes: baseTeamScopes },
-    storedSelection
+    normalizeTeam(options?.activeTeam) ?? storedSelection
   );
   const resolvedTeam = normalizedAnchor ?? normalizedTeam ?? activeTeam;
   const mergedScopes = mergeTeamScopes(
@@ -2080,7 +2089,9 @@ export async function signInOrCreateAthleteAccount(
     ...carryProfileDetails(existingProfile),
   };
 
-  await saveProfile(profile, { requireRemote: true });
+  // The numbers above belong to the team picked at sign-in, which is not yet
+  // this device's selected team.
+  await saveProfile(profile, { requireRemote: true, activeTeam: resolvedTeam });
 
   return {
     profile,
@@ -2249,7 +2260,11 @@ export async function createAthleteAccount(
   };
 
   try {
-    await saveProfile(profile, { skipLocal: true, requireRemote: true });
+    await saveProfile(profile, {
+      skipLocal: true,
+      requireRemote: true,
+      activeTeam: resolvedTeam,
+    });
   } catch (err) {
     await cleanupCreatedAccount();
     throw err;
