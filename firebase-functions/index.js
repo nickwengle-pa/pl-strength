@@ -8,7 +8,11 @@ const functions = require("firebase-functions");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
-const { CoachSignInError, createCoachSignIn } = require("./coachSignIn");
+const {
+  CoachSignInError,
+  clientAddressFromRequest,
+  createCoachSignIn,
+} = require("./coachSignIn");
 
 // Initialize the Admin SDK once per process.
 initializeApp();
@@ -568,6 +572,7 @@ const runCoachSignIn = createCoachSignIn({
     coach: COACH_PASSCODE.value(),
     admin: ADMIN_COACH_PASSCODE.value(),
   }),
+  warn: (message, details) => functions.logger.warn(message, details || {}),
 });
 
 exports.coachSignIn = onCall(
@@ -578,9 +583,17 @@ exports.coachSignIn = onCall(
   },
   async (request) => {
     try {
-      return await runCoachSignIn(request.data, { ip: request.rawRequest?.ip });
+      // Not request.rawRequest.ip: that one is whatever the caller put in the
+      // X-Forwarded-For header. See clientAddressFromRequest.
+      return await runCoachSignIn(request.data, {
+        ip: clientAddressFromRequest(request.rawRequest),
+      });
     } catch (err) {
       if (err instanceof CoachSignInError) {
+        if (err.code === "permission-denied" || err.code === "resource-exhausted") {
+          // No code, name or address: just enough to see guessing in the logs.
+          functions.logger.warn("coachSignIn rejected", { reason: err.code });
+        }
         throw new HttpsError(err.code, err.message);
       }
       // Not "message": the logger uses that key for its own text and would

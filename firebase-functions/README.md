@@ -56,42 +56,85 @@ Any update to `status: "pending"` will re-run the worker.
 
 Coaches still sign in with first name, last name and one shared code. The code
 is checked here, on the server, not in the browser. On a correct code the
-function finds or creates the coach's account, writes `roles/{uid}` (stamped
-`serverAuth: true`) and returns a sign-in token. Firestore rules only honour
-role documents that carry that stamp, and no browser can write it.
+function finds or creates the coach's account, records the role **on the
+account** (Firebase Auth custom claims `coach` / `admin`) and returns a sign-in
+token.
+
+Firestore rules treat someone as a coach or admin only when both are true:
+the session was opened with a token from this function, and the account
+carries the claim. Nothing stored in Firestore grants access. `roles/{uid}` is
+still written, but only so the app can list coaches and remember team choices.
+(Before this, anyone could write their own `roles` document, so it cannot be
+trusted, whatever it says.)
 
 - Coach code: role `coach`. Admin code: roles `admin` + `coach`. As before, the
-  code used last decides the role.
-- 10 wrong codes from one network within 15 minutes locks sign-in for the rest
-  of that window (`coachSignInAttempts`, server-only).
+  code used last decides the role for that account. Another device signed in
+  on the same account follows within the hour.
+- Codes must be at least 6 characters and not an obvious one (`123456`, the old
+  `2468` / `1357`, one repeated character...). With an unusable coach code the
+  function refuses everyone ("Coach Sign-In Is Not Set Up Yet"). With an
+  unusable admin code, or an admin code equal to the coach code, nobody gets
+  admin. Both cases are written to the function log.
+- 10 wrong codes from one network within 15 minutes locks sign-in from that
+  network for the rest of that window (`coachSignInAttempts`, server-only).
+  Correct sign-ins are not counted. A school usually shares one address, so ten
+  wrong tries on school Wi-Fi pause coach sign-in there for up to 15 minutes;
+  coaches who are already signed in are not affected.
 - The first time an existing coach signs in this way, their old password
   (which was derived from the old public code) is replaced with a random one.
 
 ## One-time setup and deploy (live project is `pl-strength`)
 
-Do these in order. The site must not go out before the function exists.
+Do these in order. The site must not go out before the function exists, and the
+rules must not go out before the old `claimCoachRole` function is gone.
 
 ```bash
-# 1. Choose new codes (6+ characters, letters and digits are fine).
+# 1. Choose new codes (6+ characters, letters and digits, two different codes).
 firebase functions:secrets:set COACH_PASSCODE --project pl-strength
 firebase functions:secrets:set ADMIN_COACH_PASSCODE --project pl-strength
 
 # 2. Deploy the function.
 firebase deploy --only functions:coachSignIn --project pl-strength
 
-# 3. Publish the site (merge to the branch Cloudflare Pages serves).
+# 3. Delete the earlier experiment if it is still deployed. It hands out
+#    sign-in tokens against whatever codes it was deployed with.
+firebase functions:delete claimCoachRole --project pl-strength
+
+# 4. Publish the site (merge to the branch Cloudflare Pages serves).
 #    Signed-in coaches are asked for the code once more.
 
-# 4. When coach sign-in works on the live site, deploy the rules.
+# 5. When coach sign-in works on the live site, deploy the rules.
 firebase deploy --only firestore:rules --project pl-strength
 ```
 
 If step 2 or the first sign-in fails with a "signBlob" / token-creator
 permission error, grant the function's service account the
-**Service Account Token Creator** role in Google Cloud IAM, then retry.
+**Service Account Token Creator** role on itself in Google Cloud IAM, then
+retry.
+
+Sign-in only works from site addresses the browser API key allows. On any other
+address every sign-in (athletes too) fails with
+`auth/permission-denied-on-the-service`. Branch previews under
+`pl-strength-app.pages.dev` are allowed; previews under `pl-strength.pages.dev`
+are not.
 
 To change a code later, repeat step 1 for that code and step 2. Nobody is
-locked out; coaches just type the new code next time.
+locked out; coaches just type the new code next time. Changing a code does not
+sign out coaches who are already in.
+
+## If something goes wrong after the rules are deployed
+
+Do not put the old site back. Coaches who have signed in the new way have a
+new random password, so the old site cannot sign them in at all.
+
+- Coaches cannot sign in: read the function log
+  (`firebase functions:log --only coachSignIn --project pl-strength`). It names
+  the cause (codes not usable, token permission missing, too many wrong codes).
+  Fix that and redeploy the function; the site and rules stay as they are.
+- You need everything open again while you fix it: redeploy the previous
+  `firestore.rules` from git history. That reopens the hole, so treat it as
+  minutes, not days. Coaches who signed in the new way keep working under the
+  old rules too.
 
 ## Tests
 

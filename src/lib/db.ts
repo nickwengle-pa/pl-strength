@@ -1406,22 +1406,56 @@ const maybeRepairLegacyRoleDoc = async (
  */
 export const COACH_REAUTH_NOTICE_KEY = "pl-strength-coach-reauth";
 
+const STAFF_ROLES = ["admin", "coach"];
+
 /**
- * Roles count only when the role document was written by the coachSignIn
- * Cloud Function, which stamps `serverAuth: true` (Firestore rules enforce the
- * same thing). A coach who was already signed in when that change shipped
- * still has an old-style document: sign them out so they type the coach code
- * once more and get a server-issued role.
+ * What the server granted this session. The coachSignIn Cloud Function records
+ * coach / admin on the Auth account (custom claims) and signs the coach in with
+ * a custom token; Firestore rules accept exactly that and nothing else, so the
+ * app reads the same two facts. A role written in the roles document is only a
+ * label for lists: it grants nothing.
  */
-const resolveRolesFromDoc = (
+const staffRolesFromSession = async (
+  auth: FirebaseHandles["auth"] | undefined,
+  uid: string
+): Promise<string[]> => {
+  const user = auth?.currentUser;
+  if (!user || user.uid !== uid) return [];
+  try {
+    const token = await user.getIdTokenResult();
+    if (token.signInProvider !== "custom") return [];
+    return STAFF_ROLES.filter((role) => token.claims?.[role] === true);
+  } catch (err) {
+    console.warn("Failed to read session roles", err);
+    return [];
+  }
+};
+
+/**
+ * Roles for the signed-in user: staff roles come from the session (see above),
+ * everything else from the roles document.
+ *
+ * A coach who was signed in before sign-in moved to the server has a document
+ * that says "coach" but a session that does not. Sign them out once so they
+ * type the coach code again and get a server-issued session. Only coach
+ * accounts are sent back: the server can never issue a coach session to any
+ * other kind of account, so signing those out would lock them out for good.
+ */
+const resolveRolesFromDoc = async (
   auth: FirebaseHandles["auth"] | undefined,
   uid: string,
   data: any
-): string[] => {
-  const roles = normalizeRoles(data);
-  if (data?.serverAuth === true) return roles;
-  const claimsStaffRole = roles.includes("coach") || roles.includes("admin");
-  if (claimsStaffRole && auth?.currentUser?.uid === uid) {
+): Promise<string[]> => {
+  const documentRoles = normalizeRoles(data);
+  const user = auth?.currentUser;
+  if (!user || user.uid !== uid) return documentRoles;
+
+  const sessionStaff = await staffRolesFromSession(auth, uid);
+  const documentClaimsStaff = documentRoles.some((role) => STAFF_ROLES.includes(role));
+  const isCoachAccount = (user.email ?? "").toLowerCase().startsWith("coach-");
+  // The sign-in may have been replaced while the token was being read.
+  if (auth?.currentUser?.uid !== uid) return [];
+  if (documentClaimsStaff && sessionStaff.length === 0 && isCoachAccount) {
     try {
       window.sessionStorage.setItem(COACH_REAUTH_NOTICE_KEY, "1");
     } catch {}
@@ -1429,7 +1463,10 @@ const resolveRolesFromDoc = (
       console.warn("Failed to sign out legacy coach session", err)
     );
   }
-  return roles.filter((role) => role !== "coach" && role !== "admin");
+  return canonicalizeRoles([
+    ...documentRoles.filter((role) => !STAFF_ROLES.includes(role)),
+    ...sessionStaff,
+  ]);
 };
 
 const normalizeRoles = (raw: any): string[] => {
@@ -1444,6 +1481,8 @@ const normalizeRoles = (raw: any): string[] => {
       ? Object.entries(raw)
           .filter(([key, value]) => {
             if (key === "roles" || key === "role") return false;
+            // A marker an earlier version of coach sign-in wrote; not a role.
+            if (key === "serverAuth") return false;
             if (typeof value === "boolean") return value;
             if (typeof value === "string") {
               const normalized = value.trim().toLowerCase();
@@ -1474,7 +1513,7 @@ async function fetchRoles(): Promise<string[]> {
     try {
       const snap = await getDoc(roleRef(database, uid));
       const data = snap.data();
-      const roles = snap.exists() ? resolveRolesFromDoc(auth, uid, data) : [];
+      const roles = await resolveRolesFromDoc(auth, uid, snap.exists() ? data : null);
       applyRoleCache(roles);
       if (snap.exists()) {
         await maybeRepairLegacyRoleDoc(database, uid, roles, data);
@@ -1499,7 +1538,7 @@ export async function refreshRoles(targetUid?: string): Promise<string[]> {
   }
   const snap = await getDoc(roleRef(database, uid));
   const data = snap.data();
-  const roles = snap.exists() ? resolveRolesFromDoc(auth, uid, data) : [];
+  const roles = await resolveRolesFromDoc(auth, uid, snap.exists() ? data : null);
   applyRoleCache(roles);
   if (snap.exists()) {
     await maybeRepairLegacyRoleDoc(database, uid, roles, data);
@@ -4392,10 +4431,13 @@ export type CoachSignInResult = {
   isAdmin: boolean;
 };
 
+const COACH_SIGN_IN_OFFLINE =
+  "We Could Not Reach The Server. Check Your Connection And Try Again.";
+
 const COACH_SIGN_IN_MESSAGES: Record<string, string> = {
   "functions/not-found":
     "Coach Sign-In Is Not Set Up Yet. Ask Your Admin To Deploy The Sign-In Function.",
-  "functions/unavailable": "We Could Not Reach The Server. Check Your Connection And Try Again.",
+  "functions/unavailable": COACH_SIGN_IN_OFFLINE,
   "functions/deadline-exceeded": "The Server Took Too Long. Try Again.",
 };
 
@@ -4431,10 +4473,15 @@ export async function signInCoachWithCode(options: {
       code === "functions/invalid-argument" ||
       code === "functions/failed-precondition" ||
       code === "functions/resource-exhausted";
+    // A request that never left the device comes back as a plain "internal".
+    const offline =
+      code === "functions/internal" &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine === false;
     throw new CoachSignInError(
       code,
       (serverWorded && err?.message) ||
-        COACH_SIGN_IN_MESSAGES[code] ||
+        (offline ? COACH_SIGN_IN_OFFLINE : COACH_SIGN_IN_MESSAGES[code]) ||
         "We Could Not Sign You In. Try Again In A Moment."
     );
   }
@@ -4443,7 +4490,22 @@ export async function signInCoachWithCode(options: {
     throw new CoachSignInError("functions/internal", "We Could Not Sign You In. Try Again In A Moment.");
   }
 
-  const credential = await signInWithCustomToken(auth, data.token);
+  let credential;
+  try {
+    credential = await signInWithCustomToken(auth, data.token);
+  } catch (err: any) {
+    const code = typeof err?.code === "string" ? err.code : "auth/unknown";
+    console.warn("Coach sign-in token was refused", err);
+    throw new CoachSignInError(
+      code,
+      code === "auth/network-request-failed"
+        ? COACH_SIGN_IN_OFFLINE
+        : `Your Code Was Accepted, But This Device Could Not Finish Signing In (${code.replace(
+            /^auth\//,
+            ""
+          )}). Try Again, Or Tell Your Admin.`
+    );
+  }
   const roles = canonicalizeRoles(Array.isArray(data.roles) ? data.roles : []);
   roleCache = null;
   applyRoleCache(roles);
