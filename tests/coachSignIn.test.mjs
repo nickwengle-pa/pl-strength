@@ -85,10 +85,15 @@ describe("coachSignIn", () => {
     assert.equal(token.claims.coach, true);
     assert.equal(token.claims.admin, false);
 
+    // The claims for this sign-in, which the rules require.
+    assert.equal(token.claims.staffSession, 2);
+    assert.equal(token.claims.adminSession, false);
+
     // Still there after the hourly token refresh.
     const refreshed = await cred.user.getIdTokenResult(true);
     assert.equal(refreshed.signInProvider, "custom");
     assert.equal(refreshed.claims.coach, true);
+    assert.equal(refreshed.claims.staffSession, 2);
 
     assert.equal((await getDoc(doc(db, PROFILE))).data().firstName, "Kid");
     await denied(setDoc(doc(db, "config/outline"), { a: 1 }));
@@ -226,6 +231,57 @@ describe("accounts and sessions from before the fix", () => {
     assert.equal(other.auth.currentUser.uid, result.uid);
     await denied(getDoc(doc(other.db, PROFILE)));
     await denied(setDoc(doc(other.db, "config/outline"), { a: 2 }));
+  });
+});
+
+describe("one account, several sign-ins", () => {
+  test("a coach-code sign-in on the head coach's name does not become admin when the head coach signs in", async () => {
+    // Someone who knows only the coach code signs in as the head coach.
+    const sneaky = (await httpsCallable(other.functions, "coachSignIn")({
+      firstName: "Head",
+      lastName: "Coach",
+      code: COACH_CODE,
+    })).data;
+    await signInWithCustomToken(other.auth, sneaky.token);
+
+    // Later the real head coach signs in with the admin code.
+    const real = await call("Head", "Coach", ADMIN_CODE);
+    assert.equal(real.uid, sneaky.uid);
+    await signInWithCustomToken(auth, real.token);
+    await setDoc(doc(db, "config/outline"), { a: 1 });
+
+    // The first session picks up the account's new claims on refresh, but it
+    // was opened with the coach code, so it is still only a coach.
+    const refreshed = await other.auth.currentUser.getIdTokenResult(true);
+    assert.equal(refreshed.claims.admin, true);
+    assert.equal(refreshed.claims.adminSession, false);
+    assert.equal((await getDoc(doc(other.db, PROFILE))).data().firstName, "Kid");
+    await denied(setDoc(doc(other.db, "config/outline"), { a: 2 }));
+  });
+
+  test("a sign-in token minted anywhere else gives nothing, even on a coach's account", async () => {
+    const real = await call("Pat", "Coach", COACH_CODE);
+    // A custom token without this function's session claims, as the retired
+    // claimCoachRole or an older build would mint. The Auth emulator accepts
+    // unsigned tokens, which makes this easy to build here.
+    const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const foreign = [
+      b64({ alg: "none", typ: "JWT" }),
+      b64({
+        iss: "someone@example.iam.gserviceaccount.com",
+        sub: "someone@example.iam.gserviceaccount.com",
+        aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+        iat: nowSeconds,
+        exp: nowSeconds + 3600,
+        uid: real.uid,
+      }),
+      "",
+    ].join(".");
+    const cred = await signInWithCustomToken(other.auth, foreign);
+    assert.equal(cred.user.uid, real.uid);
+    assert.equal((await cred.user.getIdTokenResult()).claims.coach, true);
+    await denied(getDoc(doc(other.db, PROFILE)));
   });
 });
 

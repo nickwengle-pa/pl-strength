@@ -1,9 +1,10 @@
 // Firestore rules: nobody can make themselves a coach or admin from a browser.
 //
 // Coach / admin comes from the session token only: the session must have been
-// opened with a token from the coachSignIn function (sign_in_provider
-// "custom") AND the account must carry the claim that function sets. Nothing
-// stored in Firestore is trusted for it.
+// opened with a token from the current coachSignIn function (sign_in_provider
+// "custom" plus its staffSession claim), the account must carry the role that
+// function sets, and admin also needs the admin code on that very sign-in
+// (adminSession). Nothing stored in Firestore is trusted for it.
 import { after, before, beforeEach, describe, test } from "node:test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -42,9 +43,11 @@ const session = (uid, provider, claims = {}) =>
 /** An athlete, or anyone else who signed in with a name and PIN. */
 const as = (uid, claims) => session(uid, "password", claims);
 /** A session opened by coachSignIn with the coach code. */
-const asCoach = (uid = "coach") => session(uid, "custom", { coach: true, admin: false });
+const asCoach = (uid = "coach") =>
+  session(uid, "custom", { coach: true, admin: false, staffSession: 2, adminSession: false });
 /** A session opened by coachSignIn with the admin code. */
-const asAdmin = (uid = "admin") => session(uid, "custom", { coach: true, admin: true });
+const asAdmin = (uid = "admin") =>
+  session(uid, "custom", { coach: true, admin: true, staffSession: 2, adminSession: true });
 
 // What an attacker could have written into their own role document while the
 // old rules were live, including the marker an earlier version of this fix
@@ -131,6 +134,46 @@ describe("a role only counts on a session the server opened", () => {
     await assertFails(setDoc(doc(stale, "config/outline"), { a: 1 }));
   });
 
+  test("a sign-in token from anywhere but the current coachSignIn grants nothing, even on a coach account", async () => {
+    // What the retired claimCoachRole function, or an older build of
+    // coachSignIn, hands out: a custom token with no session claims, on an
+    // account that does carry the role.
+    const elsewhere = session("coach", "custom", { coach: true, admin: true });
+    await assertFails(getDoc(doc(elsewhere, profile)));
+    await assertFails(setDoc(doc(elsewhere, "config/outline"), { a: 1 }));
+    const olderVersion = session("coach", "custom", {
+      coach: true,
+      admin: true,
+      staffSession: 1,
+      adminSession: true,
+    });
+    await assertFails(getDoc(doc(olderVersion, profile)));
+  });
+
+  test("a coach-code sign-in on an admin's name stays a coach after the admin signs in", async () => {
+    // The account now says admin (the real admin just used the admin code),
+    // but this session was opened with the coach code.
+    const coachCodeSession = session("head", "custom", {
+      coach: true,
+      admin: true,
+      staffSession: 2,
+      adminSession: false,
+    });
+    await assertSucceeds(getDoc(doc(coachCodeSession, profile)));
+    await assertFails(setDoc(doc(coachCodeSession, "config/outline"), { a: 1 }));
+  });
+
+  test("an admin-code session loses admin once a coach-code sign-in drops it from the account", async () => {
+    const downgraded = session("head", "custom", {
+      coach: true,
+      admin: false,
+      staffSession: 2,
+      adminSession: true,
+    });
+    await assertSucceeds(getDoc(doc(downgraded, profile)));
+    await assertFails(setDoc(doc(downgraded, "config/outline"), { a: 1 }));
+  });
+
   test("an athlete with no role cannot read another athlete", async () => {
     await assertFails(getDoc(doc(as("other-kid"), profile)));
   });
@@ -163,6 +206,11 @@ describe("what still has to work", () => {
         { merge: true }
       )
     );
+  });
+
+  test("a coach cannot fill their role document with an endless team list", async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `team-${i}`);
+    await assertFails(setDoc(doc(asCoach(), "roles/coach"), { teamScopes: many }, { merge: true }));
   });
 
   test("a coach can read their own role document and the list of coaches", async () => {

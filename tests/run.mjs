@@ -6,7 +6,7 @@
 //
 // Needs Java 11+ for the Firestore emulator.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,10 +15,9 @@ const root = resolve(here, "..");
 
 // Test-only codes for the Functions emulator. The real ones live in Firebase
 // Secret Manager and are never written to disk.
+// Written every run so it always matches tests/helpers.mjs.
 const secretFile = resolve(root, "firebase-functions/.secret.local");
-if (!existsSync(secretFile)) {
-  writeFileSync(secretFile, "COACH_PASSCODE=TESTCOACH\nADMIN_COACH_PASSCODE=TESTADMIN\n");
-}
+writeFileSync(secretFile, "COACH_PASSCODE=TESTCOACH1\nADMIN_COACH_PASSCODE=TESTADMIN2\n");
 
 // firebase-functions/node_modules is committed from Windows, so its launcher
 // has no execute bit on macOS/Linux and the emulator cannot start it.

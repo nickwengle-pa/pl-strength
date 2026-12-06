@@ -4,8 +4,8 @@ export const AUTH_URL = "http://127.0.0.1:9099";
 export const FUNCTIONS = { host: "127.0.0.1", port: 5001 };
 
 // Must match firebase-functions/.secret.local written by run.mjs.
-export const COACH_CODE = "TESTCOACH";
-export const ADMIN_CODE = "TESTADMIN";
+export const COACH_CODE = "TESTCOACH1";
+export const ADMIN_CODE = "TESTADMIN2";
 
 const DOCUMENTS_URL = `http://${FIRESTORE.host}:${FIRESTORE.port}/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 

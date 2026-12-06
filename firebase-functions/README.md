@@ -56,22 +56,29 @@ Any update to `status: "pending"` will re-run the worker.
 
 Coaches still sign in with first name, last name and one shared code. The code
 is checked here, on the server, not in the browser. On a correct code the
-function finds or creates the coach's account, records the role **on the
-account** (Firebase Auth custom claims `coach` / `admin`) and returns a sign-in
-token.
+function finds or creates the coach's account, records the role on the account
+(Firebase Auth custom claims `coach` / `admin`) and returns a sign-in token
+that carries claims for **that sign-in** (`staffSession`, `adminSession`).
 
-Firestore rules treat someone as a coach or admin only when both are true:
-the session was opened with a token from this function, and the account
-carries the claim. Nothing stored in Firestore grants access. `roles/{uid}` is
+Firestore rules treat someone as a coach only when the session was opened with
+a token from this function (custom sign-in with `staffSession == 2`) and the
+account carries `coach`. Admin additionally needs `admin` on the account and
+`adminSession` on the session, i.e. the admin code was typed on that very
+sign-in. Tokens from anywhere else (older builds, the retired
+`claimCoachRole`, a password) grant nothing. Nothing stored in Firestore grants
+access. `roles/{uid}` is
 still written, but only so the app can list coaches and remember team choices.
 (Before this, anyone could write their own `roles` document, so it cannot be
 trusted, whatever it says.)
 
 - Coach code: role `coach`. Admin code: roles `admin` + `coach`. As before, the
-  code used last decides the role for that account. Another device signed in
-  on the same account follows within the hour.
-- Codes must be at least 6 characters and not an obvious one (`123456`, the old
-  `2468` / `1357`, one repeated character...). With an unusable coach code the
+  code used last decides the role for that account: a coach-code sign-in takes
+  admin away from that account's other devices within the hour. A device that
+  signed in with the coach code never becomes admin, even if someone later uses
+  the admin code on the same name.
+- Codes must be at least 6 characters, contain both letters and digits, and not
+  be an obvious one (`ABC123`, the old `2468` / `1357`, one repeated
+  character...). With an unusable coach code the
   function refuses everyone ("Coach Sign-In Is Not Set Up Yet"). With an
   unusable admin code, or an admin code equal to the coach code, nobody gets
   admin. Both cases are written to the function log.
@@ -89,7 +96,7 @@ Do these in order. The site must not go out before the function exists, and the
 rules must not go out before the old `claimCoachRole` function is gone.
 
 ```bash
-# 1. Choose new codes (6+ characters, letters and digits, two different codes).
+# 1. Choose new codes (6+ characters with letters AND digits, two different codes).
 firebase functions:secrets:set COACH_PASSCODE --project pl-strength
 firebase functions:secrets:set ADMIN_COACH_PASSCODE --project pl-strength
 
@@ -120,7 +127,10 @@ are not.
 
 To change a code later, repeat step 1 for that code and step 2. Nobody is
 locked out; coaches just type the new code next time. Changing a code does not
-sign out coaches who are already in.
+sign out coaches who are already in. To make every coach and admin sign in
+again (for example if a code leaked), raise `STAFF_SESSION_VERSION` in
+`coachSignIn.js` and the matching number in `firestore.rules` and
+`src/lib/db.ts`, then deploy the function, the site and the rules.
 
 ## If something goes wrong after the rules are deployed
 

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const {
+  ATTEMPT_WINDOW_MS,
   MAX_FAILED_ATTEMPTS,
   clientAddressFromRequest,
   createCoachSignIn,
@@ -15,7 +16,7 @@ const {
 } = require("../firebase-functions/coachSignIn.js");
 
 /** Just enough of the Admin SDK for coachSignIn, recording what it was asked to do. */
-const makeWorld = ({ users = {}, tokenError = null } = {}) => {
+const makeWorld = ({ users = {}, tokenError = null, rolesWriteError = null } = {}) => {
   const calls = [];
   const docs = new Map();
   const byEmail = new Map(Object.entries(users));
@@ -35,15 +36,16 @@ const makeWorld = ({ users = {}, tokenError = null } = {}) => {
     setCustomUserClaims: async (uid, claims) => {
       calls.push(`claims:${uid}:${JSON.stringify(claims)}`);
     },
-    createCustomToken: async (uid) => {
+    createCustomToken: async (uid, claims) => {
       if (tokenError) throw tokenError;
-      return `token-for-${uid}`;
+      return `token-for-${uid}:${JSON.stringify(claims ?? null)}`;
     },
   };
   const ref = (path) => ({
     path,
     get: async () => ({ exists: docs.has(path), data: () => docs.get(path) }),
     set: async (data) => {
+      if (rolesWriteError && path.startsWith("roles/")) throw rolesWriteError;
       calls.push(`set:${path}`);
       docs.set(path, data);
     },
@@ -57,18 +59,20 @@ const makeWorld = ({ users = {}, tokenError = null } = {}) => {
       }),
   };
   const warnings = [];
+  const clock = { now: 1_000_000 };
   const make = (codes) =>
     createCoachSignIn({
       auth,
       db,
       FieldValue: { serverTimestamp: () => "ts", delete: () => "del" },
       getCodes: () => codes,
+      now: () => clock.now,
       warn: (message) => warnings.push(message),
     });
-  return { calls, docs, make, warnings };
+  return { calls, clock, db, docs, make, warnings };
 };
 
-const GOOD = { coach: "RIGHTCODE", admin: "ADMINCODE" };
+const GOOD = { coach: "RIGHTCODE7", admin: "ADMINCODE42" };
 const pat = (code) => ({ firstName: "Pat", lastName: "Coach", code });
 const coded = (code) => (err) => err.code === code;
 
@@ -82,7 +86,7 @@ describe("coachSignIn with fakes", () => {
       tokenError,
     });
     await assert.rejects(
-      world.make(GOOD)(pat("rightcode"), { ip: "1.2.3.4" }),
+      world.make(GOOD)(pat("rightcode7"), { ip: "1.2.3.4" }),
       coded("auth/insufficient-permission")
     );
     assert.deepEqual(
@@ -94,8 +98,9 @@ describe("coachSignIn with fakes", () => {
 
   test("the role is put on the account before the role document, and the password is replaced first", async () => {
     const world = makeWorld({ users: { "coach-patcoach@pl.strength": { uid: "legacy" } } });
-    const result = await world.make(GOOD)(pat("ADMINCODE"), { ip: "1.2.3.4" });
+    const result = await world.make(GOOD)(pat("ADMINCODE42"), { ip: "1.2.3.4" });
     assert.deepEqual(result.roles, ["admin", "coach"]);
+    assert.equal(result.token, 'token-for-legacy:{"staffSession":2,"adminSession":true}');
     assert.deepEqual(world.calls, [
       "updateUser:legacy",
       'claims:legacy:{"coach":true,"admin":true}',
@@ -110,22 +115,22 @@ describe("coachSignIn with fakes", () => {
       },
     });
     world.docs.set("roles/seen", { roles: ["admin", "coach"], serverAuth: true });
-    await world.make(GOOD)(pat("RIGHTCODE"), { ip: "1.2.3.4" });
+    await world.make(GOOD)(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
     assert.deepEqual(world.calls, ['claims:seen:{"coach":true,"admin":false}', "set:roles/seen"]);
   });
 
   test("a marker in the role document does not stop the password being replaced", async () => {
     const world = makeWorld({ users: { "coach-patcoach@pl.strength": { uid: "forged" } } });
     world.docs.set("roles/forged", { roles: ["admin", "coach"], serverAuth: true });
-    await world.make(GOOD)(pat("RIGHTCODE"), { ip: "1.2.3.4" });
+    await world.make(GOOD)(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
     assert.equal(world.calls[0], "updateUser:forged");
   });
 
   test("a coach code that is too short or too obvious switches sign-in off", async () => {
-    for (const coach of ["", "2468", "ABCDE", "123456", "AAAAAA", "password"]) {
+    for (const coach of ["", "2468", "ABCDE", "123456", "AAAAAA", "password", "839201", "TIGERS"]) {
       const world = makeWorld();
       await assert.rejects(
-        world.make({ coach, admin: "ADMINCODE" })(pat(coach || "x"), { ip: "1.2.3.4" }),
+        world.make({ coach, admin: "ADMINCODE42" })(pat(coach || "x"), { ip: "1.2.3.4" }),
         coded("failed-precondition"),
         `coach code ${JSON.stringify(coach)} should be refused`
       );
@@ -136,7 +141,7 @@ describe("coachSignIn with fakes", () => {
 
   test("if both codes are the same, nobody becomes admin", async () => {
     const world = makeWorld();
-    const result = await world.make({ coach: "SAMECODE", admin: "samecode" })(pat("SAMECODE"), {
+    const result = await world.make({ coach: "SAMECODE9", admin: "samecode9" })(pat("SAMECODE9"), {
       ip: "1.2.3.4",
     });
     assert.deepEqual(result.roles, ["coach"]);
@@ -146,9 +151,70 @@ describe("coachSignIn with fakes", () => {
 
   test("a weak admin code grants nothing, and coach sign-in carries on", async () => {
     const world = makeWorld();
-    const signIn = world.make({ coach: "RIGHTCODE", admin: "123456" });
+    const signIn = world.make({ coach: "RIGHTCODE7", admin: "123456" });
     await assert.rejects(signIn(pat("123456"), { ip: "1.2.3.4" }), coded("permission-denied"));
-    assert.deepEqual((await signIn(pat("RIGHTCODE"), { ip: "1.2.3.4" })).roles, ["coach"]);
+    assert.deepEqual((await signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" })).roles, ["coach"]);
+  });
+
+  test("the coach code gives a sign-in token that is not an admin session", async () => {
+    const world = makeWorld();
+    const result = await world.make(GOOD)(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
+    assert.match(result.token, /:\{"staffSession":2,"adminSession":false\}$/);
+  });
+
+  test("a roles document that cannot be written does not stop the sign-in", async () => {
+    const world = makeWorld({
+      rolesWriteError: Object.assign(new Error("Document too large"), { code: "invalid-argument" }),
+    });
+    const result = await world.make(GOOD)(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
+    assert.ok(result.token);
+    assert.match(world.warnings.join("\n"), /could not update the roles document/);
+  });
+
+  test("only short team ids, and at most 20, are copied from the roles document", async () => {
+    const world = makeWorld({ users: { "coach-patcoach@pl.strength": { uid: "c1", customClaims: { coach: true } } } });
+    world.docs.set("roles/c1", {
+      teamScopes: ["football-varsity", "x".repeat(500), 7, ...Array.from({ length: 30 }, (_, i) => `t${i}`)],
+      teamAnchor: "y".repeat(500),
+    });
+    await world.make(GOOD)(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
+    const written = world.docs.get("roles/c1");
+    assert.equal(written.teamScopes.length, 20);
+    assert.equal(written.teamScopes[0], "football-varsity");
+    assert.ok(written.teamScopes.every((team) => typeof team === "string" && team.length <= 64));
+    assert.equal(written.teamAnchor, null);
+  });
+
+  test("a locked network is let back in when the 15 minutes are up", async () => {
+    const world = makeWorld();
+    const signIn = world.make(GOOD);
+    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i += 1) {
+      await assert.rejects(signIn(pat("NOPE"), { ip: "1.2.3.4" }), coded("permission-denied"));
+    }
+    await assert.rejects(signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" }), coded("resource-exhausted"));
+    world.clock.now += ATTEMPT_WINDOW_MS + 1;
+    assert.deepEqual((await signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" })).roles, ["coach"]);
+  });
+
+  test("a correct sign-in that finishes after the window rolled over does not cancel a new wrong guess", async () => {
+    const world = makeWorld();
+    const signIn = world.make(GOOD);
+    // Between this sign-in taking its slot and giving it back, the window
+    // ends and a wrong guess opens a new one.
+    const original = world.db.runTransaction;
+    let transactions = 0;
+    world.db.runTransaction = async (fn) => {
+      transactions += 1;
+      if (transactions === 2) {
+        const [path] = [...world.docs.keys()].filter((key) => key.startsWith("coachSignInAttempts/"));
+        world.clock.now += ATTEMPT_WINDOW_MS + 1;
+        world.docs.set(path, { count: 1, windowStart: world.clock.now });
+      }
+      return original(fn);
+    };
+    await signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
+    const [path] = [...world.docs.keys()].filter((key) => key.startsWith("coachSignInAttempts/"));
+    assert.equal(world.docs.get(path).count, 1, "the new window's wrong guess is still counted");
   });
 
   test("wrong codes are counted per network, and a correct code is not counted", async () => {
@@ -157,11 +223,11 @@ describe("coachSignIn with fakes", () => {
     for (let i = 0; i < MAX_FAILED_ATTEMPTS - 1; i += 1) {
       await assert.rejects(signIn(pat("NOPE"), { ip: "1.2.3.4" }), coded("permission-denied"));
     }
-    for (let i = 0; i < 5; i += 1) await signIn(pat("RIGHTCODE"), { ip: "1.2.3.4" });
+    for (let i = 0; i < 5; i += 1) await signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" });
     await assert.rejects(signIn(pat("NOPE"), { ip: "1.2.3.4" }), coded("permission-denied"));
-    await assert.rejects(signIn(pat("RIGHTCODE"), { ip: "1.2.3.4" }), coded("resource-exhausted"));
+    await assert.rejects(signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" }), coded("resource-exhausted"));
     // Another network is unaffected.
-    await signIn(pat("RIGHTCODE"), { ip: "5.6.7.8" });
+    await signIn(pat("RIGHTCODE7"), { ip: "5.6.7.8" });
   });
 
   test("hopping around inside one IPv6 network does not reset the count", async () => {
@@ -174,7 +240,7 @@ describe("coachSignIn with fakes", () => {
       );
     }
     await assert.rejects(
-      signIn(pat("RIGHTCODE"), { ip: "2001:db8:1:2:ffff:ffff:ffff:ffff" }),
+      signIn(pat("RIGHTCODE7"), { ip: "2001:db8:1:2:ffff:ffff:ffff:ffff" }),
       coded("resource-exhausted")
     );
   });

@@ -19,20 +19,29 @@ service cloud.firestore {
     }
 
     // Who is a coach or an admin is decided by the coachSignIn Cloud Function
-    // and nothing else. It checks the code on the server and records the role
-    // on the Auth account (custom claims), which arrives here inside the
-    // session token. Two things must both be true:
+    // and nothing else. It checks the code on the server and signs the coach
+    // in with a token that carries claims for THAT sign-in. All of these must
+    // hold:
     //
-    //   1. the session was opened with a token from that function
-    //      (sign_in_provider "custom"), not with a password; and
-    //   2. the account carries the claim.
+    //   1. the session was opened with a custom token
+    //      (sign_in_provider "custom"), not a password;
+    //   2. that token came from the current coachSignIn: it carries
+    //      staffSession == 2 (tokens from older builds or other functions
+    //      have no such claim);
+    //   3. the account still carries the role (coachSignIn sets it on every
+    //      sign-in, so a later coach-code sign-in under the same name takes
+    //      admin away from the account's other sessions within the hour);
+    //   4. for admin, this very sign-in used the admin code (adminSession).
+    //      A session opened with the coach code never becomes admin, even
+    //      if the real admin signs in on the same name later.
     //
     // Nothing a browser can write is consulted. In particular the roles/{uid}
     // document is NOT trusted: before these rules, anyone could write whatever
     // they liked into their own.
     function viaCoachSignIn() {
       return isSignedIn()
-        && request.auth.token.firebase.sign_in_provider == "custom";
+        && request.auth.token.firebase.sign_in_provider == "custom"
+        && request.auth.token.get("staffSession", 0) == 2;
     }
 
     function isCoach() {
@@ -40,7 +49,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return viaCoachSignIn() && request.auth.token.get("admin", false) == true;
+      return isCoach()
+        && request.auth.token.get("admin", false) == true
+        && request.auth.token.get("adminSession", false) == true;
     }
 
     // The only fields someone may change on their own role document: which
@@ -54,7 +65,8 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(selfEditableRoleKeys())
         && (!("teamScopes" in request.resource.data)
-            || request.resource.data.teamScopes is list)
+            || (request.resource.data.teamScopes is list
+                && request.resource.data.teamScopes.size() <= 20))
         && (!("accessHistory" in request.resource.data)
             || request.resource.data.accessHistory is map);
     }

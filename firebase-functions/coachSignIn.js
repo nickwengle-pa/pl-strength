@@ -10,10 +10,14 @@
  * (Firebase Auth custom claims, which no browser can write under any Firestore
  * rules, old or new), and returns a custom sign-in token.
  *
- * Firestore rules trust only those claims, and only on a session that was
- * opened with a token from this function. The roles/{uid} document is still
- * written, but only so the app can list coaches and remember team choices; it
- * is not what grants access.
+ * Firestore rules trust those claims only on a session that this exact
+ * function opened: the sign-in token it returns carries its own session
+ * claims (STAFF_SESSION_CLAIM, ADMIN_SESSION_CLAIM), which tokens from any
+ * other source (an older build, the retired claimCoachRole experiment, a
+ * password) never have. So a role belongs to the sign-in that typed the code,
+ * not merely to the account. The roles/{uid} document is still written, but
+ * only so the app can list coaches and remember team choices; it grants
+ * nothing.
  *
  * The logic lives here, with its dependencies passed in, so it can be tested
  * without deploying anything. index.js wires it to a callable function.
@@ -29,6 +33,16 @@ const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_NAME_LENGTH = 60;
 const MAX_CODE_LENGTH = 64;
 const MIN_CODE_LENGTH = 6;
+const MAX_TEAM_SCOPES = 20;
+const MAX_TEAM_ID_LENGTH = 64;
+
+// Put on every sign-in token this function returns, and required by the
+// Firestore rules. Bump the number to make every earlier session stop counting
+// as staff (everyone then types the code once more).
+const STAFF_SESSION_CLAIM = "staffSession";
+const STAFF_SESSION_VERSION = 2;
+// True only on a session opened with the admin code.
+const ADMIN_SESSION_CLAIM = "adminSession";
 
 // Codes that are refused even if someone sets them: the two that shipped in
 // the old public bundle, and the handful everybody tries first.
@@ -79,15 +93,25 @@ const normalizeCode = (value) =>
   typeof value === "string" ? value.trim().toUpperCase().slice(0, MAX_CODE_LENGTH) : "";
 
 /**
- * A configured code is usable only if it is long enough and not one of the
- * obvious ones. Wrong-code limiting slows guessing down; it cannot make a
- * short or famous code safe.
+ * A configured code is usable only if it is long enough, mixes letters and
+ * digits, and is not one of the obvious ones. Wrong-code limiting slows
+ * guessing down; it cannot make a short, all-digit or famous code safe.
  */
 const isUsableCode = (code) =>
   typeof code === "string" &&
   code.length >= MIN_CODE_LENGTH &&
+  /[A-Z]/.test(code) &&
+  /[0-9]/.test(code) &&
   !/^(.)\1*$/.test(code) &&
   !GUESSABLE_CODES.has(code);
+
+/** Team ids copied from the role document, kept short and few. */
+const sanitizeTeamScopes = (value) =>
+  Array.isArray(value)
+    ? value
+        .filter((team) => typeof team === "string" && team && team.length <= MAX_TEAM_ID_LENGTH)
+        .slice(0, MAX_TEAM_SCOPES)
+    : [];
 
 const digest = (value) => crypto.createHash("sha256").update(value).digest();
 
@@ -129,9 +153,18 @@ const rateLimitBucket = (address) => {
   if (!value) return "unknown";
   const mapped = value.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
   if (mapped) return mapped[1];
-  const bare = value.replace(/^\[|\]$/g, "").split("%")[0];
+  // "[v6]:port" and "1.2.3.4:port" both name an address plus a port; the port
+  // changes with every connection, so it must not split the count.
+  const withoutPort = value.startsWith("[")
+    ? value.slice(1, value.indexOf("]") === -1 ? undefined : value.indexOf("]"))
+    : /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(value)
+    ? value.slice(0, value.lastIndexOf(":"))
+    : value;
+  const bare = withoutPort.split("%")[0];
   if (net.isIPv4(bare)) return bare;
-  if (!net.isIPv6(bare)) return `other:${bare.slice(0, 64)}`;
+  // Anything unreadable shares one bucket, so junk values cannot each get a
+  // fresh allowance.
+  if (!net.isIPv6(bare)) return "unreadable";
   const [head, tail = ""] = bare.split("::");
   const headGroups = head ? head.split(":") : [];
   const tailGroups = tail ? tail.split(":") : [];
@@ -174,7 +207,8 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
    * the limit check. Checking first and counting afterwards would let a burst
    * of parallel guesses all slip under the limit together.
    *
-   * @returns {Promise<boolean>} false when this address is over the limit.
+   * @returns {Promise<number | null>} the window the slot was taken in, or
+   *   null when this address is over the limit.
    */
   const reserveAttempt = (ip) => {
     const ref = attemptRef(ip);
@@ -184,23 +218,29 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
       const windowStart = typeof data.windowStart === "number" ? data.windowStart : 0;
       const expired = now() - windowStart > ATTEMPT_WINDOW_MS;
       const count = expired ? 0 : typeof data.count === "number" ? data.count : 0;
-      if (count >= MAX_FAILED_ATTEMPTS) return false;
-      tx.set(ref, { count: count + 1, windowStart: expired ? now() : windowStart });
-      return true;
+      if (count >= MAX_FAILED_ATTEMPTS) return null;
+      const window = expired ? now() : windowStart;
+      tx.set(ref, { count: count + 1, windowStart: window });
+      return window;
     });
   };
 
-  /** A correct code is not a failed attempt: give the reserved slot back. */
-  const releaseAttempt = async (ip) => {
+  /**
+   * A correct code is not a failed attempt: give the reserved slot back, but
+   * only in the window it was taken from. A slot from a window that has since
+   * ended must not cancel out a wrong guess in the new one.
+   */
+  const releaseAttempt = async (ip, window) => {
     const ref = attemptRef(ip);
     try {
       await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists) return;
         const data = snap.data() || {};
+        if (data.windowStart !== window) return;
         const count = typeof data.count === "number" ? data.count : 0;
         if (count <= 0) return;
-        tx.set(ref, { ...data, count: count - 1 });
+        tx.set(ref, { count: count - 1, windowStart: window });
       });
     } catch (err) {
       // Worst case a correct sign-in stays counted for 15 minutes.
@@ -276,7 +316,8 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
     // Compare against something either way so timing looks the same.
     const adminCode = adminEnabled ? configuredAdminCode : randomPassword();
 
-    if (!(await reserveAttempt(ip))) {
+    const window = await reserveAttempt(ip);
+    if (window === null) {
       throw new CoachSignInError(
         "resource-exhausted",
         "Too Many Wrong Codes. Wait 15 Minutes And Try Again."
@@ -293,7 +334,7 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
         "That Passcode Does Not Match. Check With Your Admin For The Current Coach Code."
       );
     }
-    await releaseAttempt(ip);
+    await releaseAttempt(ip, window);
 
     // Matches the long-standing behaviour: the code you sign in with decides
     // the role for this account. The admin code grants admin + coach; the
@@ -329,42 +370,69 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
       await auth.updateUser(uid, { password: randomPassword() });
     }
 
-    // This is what grants access. Custom claims live on the Auth account, are
-    // writable only with the Admin SDK, and travel inside the session token
-    // that Firestore rules read.
+    // The account's own record of what it was last granted. Firestore rules
+    // read it too: it is how a coach-code sign-in under an admin's name takes
+    // admin away from that account's other sessions ("the code typed last
+    // decides"), and how "has this account been through here" is known.
     await auth.setCustomUserClaims(uid, { ...existingClaims, coach: true, admin: isAdmin });
 
-    const roleRef = db.collection("roles").doc(uid);
-    const roleSnap = await roleRef.get();
-    const existing = roleSnap.exists ? roleSnap.data() || {} : {};
-
-    const historyKey = isAdmin ? "admin" : "coach";
-    const payload = {
-      roles,
-      updatedAt: FieldValue.serverTimestamp(),
-      // Shapes from older versions. Clear them so the list of coaches the app
-      // shows matches what the server granted.
-      role: FieldValue.delete(),
-      admin: FieldValue.delete(),
-      coach: FieldValue.delete(),
-      serverAuth: FieldValue.delete(),
-      accessHistory: {
-        [historyKey]: {
+    // The list of coaches the app shows. Display only, so a failure here must
+    // not stop the coach signing in (for example a document someone padded to
+    // Firestore's size limit while the old rules were live).
+    try {
+      const roleRef = db.collection("roles").doc(uid);
+      const roleSnap = await roleRef.get();
+      const existing = roleSnap.exists ? roleSnap.data() || {} : {};
+      const teamScopes = sanitizeTeamScopes(existing.teamScopes);
+      const teamAnchor =
+        typeof existing.teamAnchor === "string" && existing.teamAnchor.length <= MAX_TEAM_ID_LENGTH
+          ? existing.teamAnchor
+          : null;
+      const historyKey = isAdmin ? "admin" : "coach";
+      await roleRef.set(
+        {
           roles,
-          teamScopes: Array.isArray(existing.teamScopes) ? existing.teamScopes : [],
-          teamAnchor: typeof existing.teamAnchor === "string" ? existing.teamAnchor : null,
-          lastUsed: FieldValue.serverTimestamp(),
+          teamScopes,
+          teamAnchor,
+          updatedAt: FieldValue.serverTimestamp(),
+          // Shapes from older versions. Clear them so the list of coaches the
+          // app shows matches what the server granted.
+          role: FieldValue.delete(),
+          admin: FieldValue.delete(),
+          coach: FieldValue.delete(),
+          serverAuth: FieldValue.delete(),
+          accessHistory: {
+            [historyKey]: {
+              roles,
+              teamScopes,
+              teamAnchor,
+              lastUsed: FieldValue.serverTimestamp(),
+            },
+          },
         },
-      },
-    };
-    await roleRef.set(payload, { merge: true });
+        { merge: true }
+      );
+    } catch (err) {
+      warn("coachSignIn could not update the roles document; sign-in continues", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+    }
 
-    const token = await auth.createCustomToken(uid);
+    // What actually grants access: claims on THIS sign-in. A session someone
+    // else opened on the same account keeps whatever its own sign-in proved.
+    const token = await auth.createCustomToken(uid, {
+      [STAFF_SESSION_CLAIM]: STAFF_SESSION_VERSION,
+      [ADMIN_SESSION_CLAIM]: isAdmin,
+    });
     return { token, uid, roles, isAdmin, createdAccount: created };
   };
 }
 
 module.exports = {
+  ADMIN_SESSION_CLAIM,
+  STAFF_SESSION_CLAIM,
+  STAFF_SESSION_VERSION,
   ATTEMPTS_COLLECTION,
   ATTEMPT_WINDOW_MS,
   MAX_FAILED_ATTEMPTS,

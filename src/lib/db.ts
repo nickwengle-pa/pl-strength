@@ -1407,12 +1407,15 @@ const maybeRepairLegacyRoleDoc = async (
 export const COACH_REAUTH_NOTICE_KEY = "pl-strength-coach-reauth";
 
 const STAFF_ROLES = ["admin", "coach"];
+// Must match STAFF_SESSION_VERSION in firebase-functions/coachSignIn.js and
+// the number in firestore.rules.
+const STAFF_SESSION_VERSION = 2;
 
 /**
  * What the server granted this session. The coachSignIn Cloud Function records
  * coach / admin on the Auth account (custom claims) and signs the coach in with
- * a custom token; Firestore rules accept exactly that and nothing else, so the
- * app reads the same two facts. A role written in the roles document is only a
+ * a custom token that carries claims for that sign-in; Firestore rules accept
+ * exactly that and nothing else, so the app reads the same facts. A role written in the roles document is only a
  * label for lists: it grants nothing.
  */
 const staffRolesFromSession = async (
@@ -1422,9 +1425,12 @@ const staffRolesFromSession = async (
   const user = auth?.currentUser;
   if (!user || user.uid !== uid) return [];
   try {
+    // Same test as isCoach() / isAdmin() in firestore.rules.
     const token = await user.getIdTokenResult();
+    const claims = token.claims ?? {};
     if (token.signInProvider !== "custom") return [];
-    return STAFF_ROLES.filter((role) => token.claims?.[role] === true);
+    if (claims.staffSession !== STAFF_SESSION_VERSION || claims.coach !== true) return [];
+    return claims.admin === true && claims.adminSession === true ? ["admin", "coach"] : ["coach"];
   } catch (err) {
     // Usually a device with no signal whose session needs refreshing. That is
     // "could not check", not "the server said no".
