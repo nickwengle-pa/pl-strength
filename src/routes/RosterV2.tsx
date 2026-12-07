@@ -21,6 +21,7 @@ import {
   regenerateAthleteCode,
   saveProfile,
   saveSession,
+  setAthleteTeamInactive,
   fb,
   subscribeToRoleChanges,
   subscribeToTeamSessions,
@@ -40,6 +41,15 @@ import { StatCardSkeleton } from "../components/LoadingSkeleton";
 import { useDevice } from "../lib/device";
 import { useToast } from "../context/ToastContext";
 import { ConfirmModal } from "../components/ConfirmModal";
+import SeasonSwitch from "../components/SeasonSwitch";
+import { sinceSeason, useSeasonView } from "../lib/useSeason";
+
+// Teams an athlete graduated from or left (moving up to varsity is not
+// leaving: they are simply on the varsity roster now).
+const goneTeamsOf = (row: RosterEntry | null | undefined): Team[] =>
+  Object.entries(row?.inactiveTeams ?? {})
+    .filter(([, info]) => info?.reason !== "movedUp")
+    .map(([team]) => team as Team);
 
 const LIFT_KEYS = ["bench", "squat", "deadlift"] as const;
 type LiftKey = (typeof LIFT_KEYS)[number];
@@ -278,6 +288,15 @@ export default function RosterV2() {
   const [deleteUid, setDeleteUid] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  // false: the current roster. true: athletes who graduated or left.
+  const [showInactive, setShowInactive] = useState(false);
+  const [teamStatusBusy, setTeamStatusBusy] = useState(false);
+  const [teamStatusConfirm, setTeamStatusConfirm] = useState<{
+    uid: string;
+    name: string;
+    team: Team;
+    reason: "graduated" | "left";
+  } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [detailProfile, setDetailProfile] = useState<Profile | null>(null);
   const [detailSessions, setDetailSessions] = useState<SessionRecord[]>([]);
@@ -341,6 +360,20 @@ export default function RosterV2() {
   const coachTeamFilter = !isAdminUser ? coachTeam ?? null : null;
   const activeTeamSelection = coachTeam ?? getStoredTeamSelection();
 
+  // "This season | All time" for the athlete being reviewed. Only what is
+  // listed and summarised is filtered; week and training-max editing below
+  // always works from every session. Graduates have no current season.
+  const {
+    season: detailSeason,
+    view: detailSeasonView,
+    setView: setDetailSeasonView,
+    sinceMs: detailSinceMs,
+  } = useSeasonView(showInactive ? null : activeTeamSelection || detailProfile?.team || null);
+  const shownDetailSessions = useMemo(
+    () => sinceSeason(detailSessions, detailSinceMs, (session) => session.createdAt),
+    [detailSessions, detailSinceMs]
+  );
+
   const handleSort = (field: "firstName" | "lastName" | "lastWorkout") => {
     if (sortField === field) {
       setSortDirection(sortDirection === "asc" ? "desc" : "asc");
@@ -388,7 +421,7 @@ export default function RosterV2() {
       const result = await backfillCreatedAtDates();
       setBackfillResult(result);
       if (result.updated > 0) {
-        const updated = await listRoster();
+        const updated = await listRoster({ includeInactive: true });
         setRows(updated);
       }
     } catch (error) {
@@ -424,7 +457,7 @@ export default function RosterV2() {
     setAddAthleteError(null);
 
     try {
-      const { profile } = await createAthleteAccount({
+      const { profile, restoredTeam } = await createAthleteAccount({
         firstName: safeFirst,
         lastName: safeLast,
         passcodeDigits: digits,
@@ -455,8 +488,14 @@ export default function RosterV2() {
 
       setFlash({
         kind: "success",
-        text: `${profile.firstName} ${profile.lastName} Added To The Roster.`,
+        text: restoredTeam
+          ? `${profile.firstName} ${profile.lastName} Is Back On ${formatTeamLabel(restoredTeam)}. Their Lifting History Was Kept.`
+          : `${profile.firstName} ${profile.lastName} Added To The Roster.`,
       });
+      if (restoredTeam) {
+        setShowInactive(false);
+        void listRoster({ includeInactive: true }).then(setRows).catch(() => undefined);
+      }
       closeAddAthlete();
     } catch (err: any) {
       if (err instanceof AthleteAuthError) {
@@ -481,7 +520,7 @@ export default function RosterV2() {
 
   useEffect(() => {
     (async () => {
-      try { setRows(await listRoster()); }
+      try { setRows(await listRoster({ includeInactive: true })); }
       catch (e:any) { setErr(e?.message || String(e)); }
     })();
   }, []);
@@ -1072,7 +1111,11 @@ export default function RosterV2() {
         },
         detailProfile.uid
       );
-      const refreshed = await fetchAthleteSessions(detailProfile.uid, 500, activeTeamSelection || undefined);
+      const refreshed = await fetchAthleteSessions(
+        detailProfile.uid,
+        500,
+        showInactive && selectedRow ? goneTeamsOf(selectedRow) : activeTeamSelection || undefined
+      );
       setDetailSessions(refreshed);
       setLogSessionOpen(false);
       setLogSessionDraft({ lift: "bench", week: 1, cycle: 1, amrapWeight: "", amrapReps: "" });
@@ -1090,7 +1133,7 @@ export default function RosterV2() {
       squat: [],
       deadlift: [],
     };
-    for (const session of detailSessions) {
+    for (const session of shownDetailSessions) {
       const lift = session.lift as LiftKey;
       if (LIFT_KEYS.includes(lift)) {
         buckets[lift].push(session);
@@ -1116,7 +1159,7 @@ export default function RosterV2() {
         totalSessions: sessions.length,
       };
     });
-  }, [detailProfile, detailSessions]);
+  }, [detailProfile, shownDetailSessions]);
 
   // Starting Point: earliest session per lift (sessions are stored desc, so the
   // last entry per bucket is the oldest). Captures the AMRAP weight/reps the
@@ -1161,7 +1204,12 @@ export default function RosterV2() {
   };
 
   const getRowTeams = (row: RosterEntry): Team[] => {
+    // In the "Graduated / left" view an athlete is listed under the team(s)
+    // they used to be on.
+    if (showInactive) return goneTeamsOf(row);
     if (row.teamScopes && row.teamScopes.length > 0) return row.teamScopes;
+    // Hidden from every team they were on: on no roster.
+    if (row.inactiveTeams && Object.keys(row.inactiveTeams).length > 0) return [];
     return row.team ? [row.team] : [];
   };
 
@@ -1170,9 +1218,45 @@ export default function RosterV2() {
     [rows]
   );
   const athleteRows = useMemo(
-    () => rows.filter((row) => !isCoachRow(row)),
+    () =>
+      rows
+        .filter((row) => !isCoachRow(row))
+        .filter((row) =>
+          showInactive
+            ? goneTeamsOf(row).length > 0
+            : !(row.inactiveTeams && (row.teamScopes?.length ?? 0) === 0)
+        ),
+    [rows, showInactive]
+  );
+  const inactiveCount = useMemo(
+    () => rows.filter((row) => !isCoachRow(row) && goneTeamsOf(row).length > 0).length,
     [rows]
   );
+
+  const handleSetTeamStatus = async (
+    uid: string,
+    name: string,
+    team: Team,
+    reason: "graduated" | "left" | null
+  ) => {
+    if (teamStatusBusy) return;
+    setTeamStatusBusy(true);
+    try {
+      await setAthleteTeamInactive(uid, team, reason ? { reason } : null);
+      setRows(await listRoster({ includeInactive: true }));
+      setSelectedUid(null);
+      setFlash({
+        kind: "success",
+        text: reason
+          ? `${name} Is No Longer On ${formatTeamLabel(team)}. Their Lifting History Is Kept Under Graduated / Left.`
+          : `${name} Is Back On ${formatTeamLabel(team)}.`,
+      });
+    } catch (e: any) {
+      setFlash({ kind: "error", text: e?.message ?? "Could Not Update This Athlete." });
+    } finally {
+      setTeamStatusBusy(false);
+    }
+  };
 
   const filteredCoachRows = useMemo(() => {
     let rows = coachRows;
@@ -1284,7 +1368,7 @@ export default function RosterV2() {
     }
 
     return rows;
-  }, [athleteRows, coachTeamFilter, isAdminUser, adminAthleteFilter, coachLevelFilter, searchQuery, teamFilter, sortField, sortDirection, activityMap]);
+  }, [athleteRows, showInactive, coachTeamFilter, isAdminUser, adminAthleteFilter, coachLevelFilter, searchQuery, teamFilter, sortField, sortDirection, activityMap]);
 
   const latestSessionDateKey = useMemo(() => {
     let latestWorkout = 0;
@@ -1351,10 +1435,14 @@ export default function RosterV2() {
       try {
         const [profile, sessions] = await Promise.all([
           loadProfileRemote(selectedUid),
+          // A graduate's history is the lifts they logged for the team(s)
+          // they were on, whichever team the coach has selected now.
           fetchAthleteSessions(
             selectedUid,
             500,
-            activeTeamSelection || undefined
+            showInactive && selectedRow && goneTeamsOf(selectedRow).length
+              ? goneTeamsOf(selectedRow)
+              : activeTeamSelection || undefined
           ),
         ]);
         if (!active) return;
@@ -1413,7 +1501,7 @@ export default function RosterV2() {
     return () => {
       active = false;
     };
-  }, [filteredAthleteRows, isCoach, selectedRow, selectedUid, setActiveAthlete, activeTeamSelection]);
+  }, [filteredAthleteRows, isCoach, selectedRow, selectedUid, setActiveAthlete, activeTeamSelection, showInactive]);
 
 
   const handleExportAthleteReport = async () => {
@@ -1426,7 +1514,7 @@ export default function RosterV2() {
         : defaultReportSettings();
       const html = buildAthleteReportHtml({
         profile: detailProfile,
-        sessions: detailSessions,
+        sessions: shownDetailSessions,
         attendance: detailAttendance,
         settings,
       });
@@ -1527,6 +1615,66 @@ export default function RosterV2() {
               <span className="font-semibold text-v2-ink-50 font-v2-mono tabular-nums">{detailProfile.createdAt ? new Date(detailProfile.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "-"}</span>
             </span>
           </div>
+
+          {/* On the team, or graduated / left: hide and restore */}
+          {(isCoach || isAdminUser) && selectedRow && !isCoachRow(selectedRow) && (() => {
+            const name =
+              `${detailProfile.firstName ?? ""} ${detailProfile.lastName ?? ""}`.trim() || "This athlete";
+            const gone = goneTeamsOf(selectedRow);
+            const activeTeams = selectedRow.teamScopes ?? [];
+            const statusTeam =
+              activeTeamSelection && activeTeams.includes(activeTeamSelection)
+                ? activeTeamSelection
+                : activeTeams[0];
+            if (showInactive && gone.length > 0) {
+              return (
+                <div className="mt-4 space-y-2 rounded-v2-md border border-v2-warn-600/50 bg-v2-warn-600/10 px-4 py-3 text-v2-sm font-v2-body text-v2-ink-200">
+                  {gone.map((team) => (
+                    <div key={team} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {selectedRow.inactiveTeams?.[team]?.reason === "graduated"
+                          ? "Graduated from"
+                          : "Left"}{" "}
+                        <span className="font-semibold text-v2-ink-50">{formatTeamLabel(team)}</span>.
+                        Hidden from its roster, sheets and counts.
+                      </span>
+                      <button
+                        type="button"
+                        className={v2BtnSmClass}
+                        disabled={teamStatusBusy}
+                        onClick={() => void handleSetTeamStatus(selectedRow.uid, name, team, null)}
+                      >
+                        {teamStatusBusy ? "Working..." : "Restore To Team"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            if (showInactive || !statusTeam) return null;
+            return (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-4 py-3 text-v2-xs font-v2-body text-v2-ink-400">
+                <span>
+                  Not on {formatTeamLabel(statusTeam)} any more? Hiding keeps every lift.
+                </span>
+                <span className="flex flex-wrap gap-2">
+                  {(["graduated", "left"] as const).map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      className={v2BtnSmClass}
+                      disabled={teamStatusBusy}
+                      onClick={() =>
+                        setTeamStatusConfirm({ uid: selectedRow.uid, name, team: statusTeam, reason })
+                      }
+                    >
+                      {reason === "graduated" ? "Mark As Graduated" : "Mark As Left The Team"}
+                    </button>
+                  ))}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Athlete Profile & Combine Metrics */}
           {(isCoach || isAdminUser) && (
@@ -2062,17 +2210,26 @@ export default function RosterV2() {
           )}
 
           <div className="space-y-3 mt-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <V2SectionLabel>Sessions</V2SectionLabel>
+              <SeasonSwitch
+                season={detailSeason}
+                view={detailSeasonView}
+                onChange={setDetailSeasonView}
+              />
               {detailSessions.length > 0 && (
                 <div className="font-v2-mono tabular-nums text-v2-xs text-v2-ink-400">
-                  {detailSessions.length} total
+                  {detailSinceMs != null
+                    ? `${shownDetailSessions.length} this season · ${detailSessions.length} all time`
+                    : `${detailSessions.length} total`}
                 </div>
               )}
             </div>
-            {detailSessions.length === 0 ? (
+            {shownDetailSessions.length === 0 ? (
               <div className="rounded-v2-md border border-dashed border-v2-surface-700 bg-v2-surface-900 px-4 py-4 text-v2-sm text-v2-ink-400 font-v2-body">
-                No logged sessions yet.
+                {detailSessions.length > 0
+                  ? `No lifts yet in the ${detailSeason?.label ?? "current"} season. Earlier lifts are under All Time.`
+                  : "No logged sessions yet."}
               </div>
             ) : (
               <div className="overflow-auto max-h-[480px] rounded-v2-md border border-v2-surface-800 bg-v2-surface-900">
@@ -2089,7 +2246,7 @@ export default function RosterV2() {
                     </tr>
                   </thead>
                   <tbody>
-                    {detailSessions.map((session) => {
+                    {shownDetailSessions.map((session) => {
                       const isEditing = editingSessionId === session.id;
                       const isLegacyLift = !LIFT_KEYS.includes(session.lift as LiftKey);
                       const isDeleting = sessionDeleting === session.id;
@@ -2528,10 +2685,13 @@ export default function RosterV2() {
               <div className="space-y-2">
                 <V2SectionLabel>Athletes</V2SectionLabel>
                 <h3 className="font-v2-heading text-v2-xl font-semibold text-v2-ink-50 uppercase tracking-tight">
-                  Roster <span className="font-v2-mono tabular-nums text-v2-ink-500 text-v2-base font-normal">({filteredAthleteRows.length})</span>
+                  {showInactive ? "Graduated / Left" : "Roster"}{" "}
+                  <span className="font-v2-mono tabular-nums text-v2-ink-500 text-v2-base font-normal">({filteredAthleteRows.length})</span>
                 </h3>
                 <p className="text-v2-xs text-v2-ink-400 font-v2-body">
-                  Click a row to review recent sessions and TM numbers.
+                  {showInactive
+                    ? "No longer on the team. Click a row to see their lifting history or restore them."
+                    : "Click a row to review recent sessions and TM numbers."}
                 </p>
               </div>
               {(isCoach || isAdminUser) && (
@@ -2544,6 +2704,15 @@ export default function RosterV2() {
                   >
                     + Add Athlete
                   </button>
+                  {(showInactive || inactiveCount > 0) && (
+                    <button
+                      type="button"
+                      className={v2BtnClass}
+                      onClick={() => setShowInactive((value) => !value)}
+                    >
+                      {showInactive ? "Back To Current Roster" : `Graduated / Left (${inactiveCount})`}
+                    </button>
+                  )}
                   {isAdminUser && (
                     <button
                       type="button"
@@ -3206,6 +3375,28 @@ export default function RosterV2() {
             </div>
           </div>
         )}
+        {/* Stays after the athlete window so this box opens on top of it. */}
+        <ConfirmModal
+          isOpen={teamStatusConfirm !== null}
+          title={teamStatusConfirm?.reason === "graduated" ? "Mark As Graduated" : "Mark As Left The Team"}
+          message={
+            teamStatusConfirm
+              ? `${teamStatusConfirm.name} will be hidden from the ${formatTeamLabel(teamStatusConfirm.team)} roster, sheets and counts. Nothing is deleted: their lifts stay under Graduated / Left, and you can restore them any time.`
+              : ""
+          }
+          confirmLabel="Hide From Roster"
+          onConfirm={() =>
+            teamStatusConfirm &&
+            void handleSetTeamStatus(
+              teamStatusConfirm.uid,
+              teamStatusConfirm.name,
+              teamStatusConfirm.team,
+              teamStatusConfirm.reason
+            )
+          }
+          onCancel={() => setTeamStatusConfirm(null)}
+          variant="warning"
+        />
       </div>
     </div>
   );

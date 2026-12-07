@@ -3,6 +3,7 @@ import {
   TEAM_DEFINITIONS,
   defaultEquipment,
   ensureAnon,
+  isInactiveOnTeam,
   loadProfileRemote,
   saveProfile,
   type Profile as ProfileModel,
@@ -397,7 +398,10 @@ export default function ProfileV2() {
 
         {/* Progress Charts */}
         <div className="pt-4">
-          <AllLiftsProgressCharts unit={p.unit} />
+          <AllLiftsProgressCharts
+            unit={p.unit}
+            team={p.team && !isInactiveOnTeam(p, p.team) ? p.team : null}
+          />
         </div>
       </div>
     </div>

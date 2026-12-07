@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   getCurrentRoles,
   hasFirebase,
@@ -271,6 +272,21 @@ export default function AdminV2() {
             )}
           </div>
         </SectionCard>
+
+        {admin && (
+          <SectionCard eyebrow="Seasons" title="Start a New Season">
+            <p>
+              Save last season's attendance, start a fresh sheet and hide athletes who graduated
+              or left. Training maxes and lifts are kept.
+            </p>
+            <Link
+              to="/season"
+              className="mt-4 inline-flex min-h-touch items-center rounded-v2-sm border border-v2-warn-600/60 bg-v2-warn-600/10 px-3 py-1.5 font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-50 transition duration-v2-quick hover:bg-v2-warn-600 focus:outline-none focus:ring-2 focus:ring-v2-warn-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
+            >
+              Open Seasons
+            </Link>
+          </SectionCard>
+        )}
 
         {/* Status callout */}
         {admin ? (

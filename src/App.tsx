@@ -38,12 +38,13 @@ import Accessory from "./routes/Accessory";
 import AccessoryV2 from "./routes/AccessoryV2";
 import FootballSimulator from "./routes/FootballSimulator";
 import FootballSimulatorV2 from "./routes/FootballSimulatorV2";
+import SeasonV2 from "./routes/SeasonV2";
 import { useAuth } from "./lib/auth";
 import { ActiveAthleteProvider } from "./context/ActiveAthleteContext";
 import { ToastProvider } from "./context/ToastContext";
 
 // App version - keep in sync with main.tsx
-export const APP_VERSION = '3.0.5';
+export const APP_VERSION = '3.0.6';
 
 export default function App() {
   const { user, initializing, signingInWithLink } = useAuth();
@@ -106,6 +107,8 @@ export default function App() {
             <Route path="/attendance" element={<V2Switch v1={<Attendance />} v2={<AttendanceV2 />} />} />
             <Route path="/admin" element={<V2Switch v1={<Admin />} v2={<AdminV2 />} />} />
             <Route path="/football" element={<V2Switch v1={<FootballSimulator />} v2={<FootballSimulatorV2 />} />} />
+            {/* One screen for both looks: it is new, so there is no v1 of it. */}
+            <Route path="/season" element={<SeasonV2 />} />
             <Route path="/profile" element={<V2Switch v1={<Profile />} v2={<ProfileV2 />} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

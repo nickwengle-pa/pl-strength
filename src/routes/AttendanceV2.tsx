@@ -6,6 +6,7 @@ import {
   getStoredTeamSelection,
   getTeamDefinition,
   listAttendanceCheckinsForDate,
+  isAttendanceSeasonChanged,
   loadAttendanceSheet,
   manualMergeAttendanceAthletes,
   reviewAttendanceCheckin,
@@ -24,7 +25,9 @@ import {
   type ReportSettings,
   type Team,
 } from "../lib/db";
+import { Link } from "react-router-dom";
 import { useActiveAthlete } from "../context/ActiveAthleteContext";
+import { useSeasons } from "../lib/useSeason";
 import { ConfirmModal } from "../components/ConfirmModal";
 
 const ALL_TEAMS: Team[] = TEAM_DEFINITIONS.map((definition) => definition.id as Team);
@@ -868,6 +871,8 @@ export default function AttendanceV2() {
   const [removeAthleteConfirm, setRemoveAthleteConfirm] = useState<{ team: Team; athleteId: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const { seasons, ready: seasonsReady } = useSeasons();
+  const seenSeasonRef = useRef<Partial<Record<Team, string | null>>>({});
   const [sheets, setSheets] = useState<TeamMap<AttendanceSheet>>(() =>
     buildTeamMap((team) => createEmptySheet(team))
   );
@@ -1629,6 +1634,42 @@ export default function AttendanceV2() {
     }
   }, []);
 
+  // Drop this device's copy of a team's sheet and show the stored one.
+  const reloadTeamSheet = async (team: Team) => {
+    clearToggleSaveTimer(team);
+    const fresh = await loadAttendanceSheet(team);
+    setSheets((prev) => {
+      const next = { ...prev, [team]: fresh };
+      sheetsRef.current = next;
+      return next;
+    });
+    setDirty((prev) => ({ ...prev, [team]: false }));
+  };
+
+  // When an admin starts (or undoes) a season while this page is open, the
+  // sheet on screen is last season's. Swap it for the new one straight away
+  // rather than waiting for a save to be refused.
+  useEffect(() => {
+    if (!seasonsReady || loading) return;
+    visibleTeams.forEach((team) => {
+      const entry = seasons.teams[team];
+      // Mid-start the sheet is already replaced; wait for the start to finish.
+      const current = entry && !entry.activeRollover ? entry.seasonId : null;
+      const seen = seenSeasonRef.current[team];
+      seenSeasonRef.current[team] = current;
+      if (seen === undefined || seen === current) return;
+      void reloadTeamSheet(team).then(() => {
+        handleSetError(team, null);
+        setFlash(
+          current
+            ? `The ${entry?.label ?? "New"} Season Has Started For ${formatTeamLabel(team)}. This Is The New Sheet.`
+            : `${formatTeamLabel(team)} Attendance Was Reloaded.`
+        );
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seasons, seasonsReady, loading, visibleTeams]);
+
   const persistTeamSheet = async (
     team: Team,
     options: { showFlash?: boolean; sheetOverride?: AttendanceSheet } = {}
@@ -1668,9 +1709,22 @@ export default function AttendanceV2() {
         setFlash(`Saved ${formatTeamLabel(team)} Attendance.`);
       }
     } catch (err: any) {
-      const message =
-        err?.message ?? "Could Not Save Attendance. Try Again Shortly.";
-      handleSetError(team, message);
+      if (isAttendanceSeasonChanged(err)) {
+        // This copy of the sheet is from before a new season was started. It
+        // was not saved; show the sheet as it is now.
+        saveQueuedRef.current[team] = false;
+        await reloadTeamSheet(team);
+        handleSetError(team, err.message);
+      } else if (err?.code === "permission-denied") {
+        handleSetError(
+          team,
+          "Attendance Was Not Saved. Reload This Page And Try Again. If It Keeps Happening, Sign In Again With The Coach Code."
+        );
+      } else {
+        const message =
+          err?.message ?? "Could Not Save Attendance. Try Again Shortly.";
+        handleSetError(team, message);
+      }
     } finally {
       saveInFlightRef.current[team] = false;
       setSaving((prev) => ({ ...prev, [team]: false }));
@@ -2080,12 +2134,17 @@ export default function AttendanceV2() {
     const token = `${date}__${sessionKey}`;
     setLockingSessionKey(token);
     try {
-      await setAttendanceSessionLocked(team, date, sessionKey, lockNext);
+      await setAttendanceSessionLocked(team, date, sessionKey, lockNext, {
+        expectedSeasonId: sheetsRef.current[team]?.seasonId ?? null,
+      });
       await refreshTeamAfterReview(team);
       setFlash(lockNext ? "Session Locked." : "Session Unlocked.");
     } catch (err: any) {
       const code = err?.message ?? "";
-      if (code === "attendance/pending-checkins") {
+      if (isAttendanceSeasonChanged(err)) {
+        await refreshTeamAfterReview(team).catch(() => undefined);
+        setFlash(err.message);
+      } else if (code === "attendance/pending-checkins") {
         setFlash("Review Pending Check-Ins For This Session Before Locking.");
       } else if (code === "attendance/session-not-found") {
         setFlash("That Session No Longer Exists.");
@@ -3076,6 +3135,7 @@ export default function AttendanceV2() {
         uid: checkin.uid,
         status,
         reviewedByName: coachDisplayName,
+        expectedSeasonId: sheetsRef.current[selectedTeam]?.seasonId ?? null,
       });
       await refreshTeamAfterReview(selectedTeam);
       setFlash(
@@ -3085,7 +3145,9 @@ export default function AttendanceV2() {
       );
     } catch (err: any) {
       const code = err?.message ?? "";
-      if (code === "attendance/checkin-not-found") {
+      if (isAttendanceSeasonChanged(err)) {
+        setFlash(err.message);
+      } else if (code === "attendance/checkin-not-found") {
         setFlash("That Check-In Is No Longer Available. Refreshing...");
       } else if (code === "attendance/date-locked") {
         setFlash("This Date Is Locked.");
@@ -3118,7 +3180,8 @@ export default function AttendanceV2() {
         team,
         date,
         lockNext,
-        coachDisplayName
+        coachDisplayName,
+        { expectedSeasonId: sheetsRef.current[team]?.seasonId ?? null }
       );
       await refreshTeamAfterReview(team);
       // If the locked date is currently being reviewed, force the check-in
@@ -3142,7 +3205,10 @@ export default function AttendanceV2() {
       }
     } catch (err: any) {
       const code = err?.message ?? "";
-      if (code === "attendance/date-not-found") {
+      if (isAttendanceSeasonChanged(err)) {
+        await refreshTeamAfterReview(team).catch(() => undefined);
+        setFlash(err.message);
+      } else if (code === "attendance/date-not-found") {
         setFlash("That Date Was Not Found On This Sheet.");
       } else {
         setFlash(err?.message ?? "Could Not Update Date Lock.");
@@ -3225,6 +3291,16 @@ export default function AttendanceV2() {
             <h1 className="text-xl font-v2-heading uppercase tracking-tight text-v2-ink-50 sm:text-2xl">Attendance</h1>
             <p className="hidden text-v2-sm text-v2-ink-300 sm:block">
               Track Lift Day Attendance Separately For Each Football Team.
+            </p>
+            <p className="mt-1 text-v2-xs text-v2-ink-400">
+              {seasons.teams[selectedTeam]
+                ? `${seasons.teams[selectedTeam]!.label} Season · `
+                : ""}
+              <Link to="/season" className="underline hover:text-v2-ink-100">
+                {seasons.teams[selectedTeam]?.previous.some((past) => past.archiveId)
+                  ? "Past Seasons"
+                  : "Seasons"}
+              </Link>
             </p>
           </div>
           <div className="flex w-full gap-0.5 overflow-x-auto pb-0.5 sm:w-auto sm:gap-2 sm:overflow-visible sm:pb-0">

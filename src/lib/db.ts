@@ -22,6 +22,7 @@ import {
   serverTimestamp,
   setDoc,
   deleteDoc,
+  deleteField,
   updateDoc,
   where,
   writeBatch,
@@ -839,11 +840,29 @@ export type TeamTrainingState = {
   currentCycle?: number;
 };
 
+// Why an athlete is no longer on a team's roster. Set when a season is started
+// (or by a coach from the roster) and never by the athlete's own saves.
+//   graduated / left: hidden from that team's roster, sheets and counts.
+//   movedUp: now on team `to` (junior high to varsity); everything the athlete
+//            did on the old team shows under `to`.
+export type InactiveTeamReason = "graduated" | "left" | "movedUp";
+export type InactiveTeamInfo = {
+  reason: InactiveTeamReason;
+  to?: Team;
+  seasonId?: string;
+  rolloverId?: string;
+  at?: number;
+  by?: string;
+};
+export type InactiveTeamMap = Partial<Record<Team, InactiveTeamInfo>>;
+
 export type Profile = {
   uid: string;
   firstName: string;
   lastName: string;
   unit: Unit;
+  // Read-only here: saveProfile never writes it. See setAthleteTeamInactive.
+  inactiveTeams?: InactiveTeamMap;
   createdAt?: number;
   updatedAt?: number;
   updatedBy?: string | null;
@@ -1259,6 +1278,123 @@ const resolveActiveTeam = (
   return scopes[0] ?? anchor ?? preferredTeam;
 };
 
+export const normalizeInactiveTeams = (value: unknown): InactiveTeamMap => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const next: InactiveTeamMap = {};
+  Object.entries(value as Record<string, unknown>).forEach(([key, entry]) => {
+    const team = normalizeTeam(key);
+    if (!team || !entry || typeof entry !== "object") return;
+    const raw = entry as Record<string, unknown>;
+    const reason =
+      raw.reason === "graduated" || raw.reason === "left" || raw.reason === "movedUp"
+        ? raw.reason
+        : null;
+    if (!reason) return;
+    const to = normalizeTeam(raw.to);
+    // A move with nowhere to go, or to itself, hides nobody.
+    if (reason === "movedUp" && (!to || to === team)) return;
+    const at = Number(raw.at);
+    next[team] = {
+      reason,
+      ...(reason === "movedUp" && to ? { to } : {}),
+      ...(typeof raw.seasonId === "string" && raw.seasonId ? { seasonId: raw.seasonId } : {}),
+      ...(typeof raw.rolloverId === "string" && raw.rolloverId
+        ? { rolloverId: raw.rolloverId }
+        : {}),
+      ...(Number.isFinite(at) && at > 0 ? { at } : {}),
+      ...(typeof raw.by === "string" && raw.by ? { by: raw.by } : {}),
+    };
+  });
+  return next;
+};
+
+export function isInactiveOnTeam(
+  source: { inactiveTeams?: InactiveTeamMap } | null | undefined,
+  team: Team | "" | null | undefined
+): boolean {
+  if (!source?.inactiveTeams || !team) return false;
+  return Boolean(source.inactiveTeams[team as Team]);
+}
+
+/** Follows junior high -> varsity moves: the team an athlete is on now. */
+export function resolveMovedTeam(
+  inactiveTeams: InactiveTeamMap | undefined,
+  team: Team | undefined
+): Team | undefined {
+  let current = team;
+  for (let hops = 0; current && hops < TEAM_DEFINITIONS.length; hops += 1) {
+    const info = inactiveTeams?.[current];
+    if (!info || info.reason !== "movedUp" || !info.to) break;
+    current = info.to;
+  }
+  return current;
+}
+
+type TeamMembership = {
+  team?: Team;
+  teamAnchor?: Team;
+  teamScopes: Team[];
+  teamData: Partial<Record<Team, TeamTrainingState>>;
+};
+
+/**
+ * Applies `inactiveTeams` to what is stored on a profile. Stored team fields
+ * are left alone when a season starts (any device may still rewrite them), so
+ * who is on which team is worked out here, every time a profile is read.
+ *
+ * `forRoster` is the coach's view: a team the athlete is inactive on is always
+ * dropped. For the athlete's own view a graduated or left team is kept when it
+ * is their only one, so they can still open their history.
+ */
+const applyTeamStatus = (
+  membership: TeamMembership,
+  inactiveTeams: InactiveTeamMap,
+  options?: { forRoster?: boolean }
+): TeamMembership => {
+  const inactiveIds = Object.keys(inactiveTeams) as Team[];
+  if (inactiveIds.length === 0) return membership;
+
+  const teamData = { ...membership.teamData };
+  let scopes = [...membership.teamScopes];
+
+  inactiveIds.forEach((from) => {
+    const info = inactiveTeams[from];
+    if (!info || info.reason !== "movedUp") return;
+    const to = resolveMovedTeam(inactiveTeams, from);
+    if (!to || to === from || inactiveTeams[to]) return;
+    if (!scopes.includes(to)) {
+      const index = scopes.indexOf(from);
+      if (index >= 0) scopes.splice(index, 0, to);
+      else scopes.push(to);
+    }
+    const fromSlice = teamData[from];
+    const toSlice = teamData[to];
+    const toHasMax = Boolean(toSlice?.tm && Object.keys(toSlice.tm).length);
+    if (fromSlice && !toHasMax) {
+      teamData[to] = { ...fromSlice, ...(toSlice ?? {}), tm: fromSlice.tm, oneRm: fromSlice.oneRm };
+    }
+  });
+
+  const active = scopes.filter((entry) => !inactiveTeams[entry]);
+  const keepAll = !options?.forRoster && active.length === 0;
+  if (!keepAll) scopes = active;
+
+  const settle = (value: Team | undefined): Team | undefined => {
+    if (!value) return value;
+    const moved = resolveMovedTeam(inactiveTeams, value);
+    if (moved && !inactiveTeams[moved]) return moved;
+    if (keepAll) return value;
+    return scopes[0] ?? (options?.forRoster ? undefined : value);
+  };
+
+  return {
+    team: settle(membership.team),
+    teamAnchor: settle(membership.teamAnchor),
+    teamScopes: scopes,
+    teamData,
+  };
+};
+
 const buildTeamTrainingState = (profile: Partial<Profile>): TeamTrainingState => {
   const tm = normalizeLiftMap(profile.tm);
   const oneRm = normalizeLiftMap(profile.oneRm);
@@ -1603,17 +1739,26 @@ export async function getUid(): Promise<string | null> {
 }
 
 function normalizeProfileData(data: Record<string, any>, targetUid: string): Profile {
-  const team = normalizeTeam(data.team);
-  const teamAnchor = normalizeTeam(data.teamAnchor ?? data.team);
-  const teamData = normalizeTeamTrainingMap(data.teamData);
-  const teamDataTeams = Object.keys(teamData)
+  const storedTeam = normalizeTeam(data.team);
+  const storedAnchor = normalizeTeam(data.teamAnchor ?? data.team);
+  const storedTeamData = normalizeTeamTrainingMap(data.teamData);
+  const teamDataTeams = Object.keys(storedTeamData)
     .map((entry) => normalizeTeam(entry))
     .filter((entry): entry is Team => Boolean(entry));
-  const teamScopes = mergeTeamScopes(
-    sanitizeTeamScopeArray(data.teamScopes),
-    team,
-    teamAnchor,
-    teamDataTeams
+  const inactiveTeams = normalizeInactiveTeams(data.inactiveTeams);
+  const { team, teamAnchor, teamScopes, teamData } = applyTeamStatus(
+    {
+      team: storedTeam,
+      teamAnchor: storedAnchor,
+      teamScopes: mergeTeamScopes(
+        sanitizeTeamScopeArray(data.teamScopes),
+        storedTeam,
+        storedAnchor,
+        teamDataTeams
+      ),
+      teamData: storedTeamData,
+    },
+    inactiveTeams
   );
   const preferredTeam =
     typeof window !== "undefined" ? getStoredTeamSelection() : "";
@@ -1656,6 +1801,7 @@ function normalizeProfileData(data: Record<string, any>, targetUid: string): Pro
     createdAt: createdAt || undefined,
     updatedAt: updatedAt || undefined,
     updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : null,
+    ...(Object.keys(inactiveTeams).length ? { inactiveTeams } : {}),
     height,
     weight,
     graduationYear,
@@ -1693,7 +1839,40 @@ export async function loadProfileRemote(uid?: string): Promise<Profile | null> {
   if (!database) return null;
   const snap = await getDoc(profRef(database, targetUid));
   if (!snap.exists()) return null;
-  return normalizeProfileData(snap.data() || {}, targetUid);
+  const profile = normalizeProfileData(snap.data() || {}, targetUid);
+  if (handles?.auth?.currentUser?.uid === targetUid) {
+    reconcileStoredTeams(profile);
+  }
+  return profile;
+}
+
+/**
+ * This device remembers which team its athlete last picked, and the lifting
+ * screens tag and filter sessions by that. After a move up (or leaving a team
+ * while still on another) the remembered team is one the athlete is no longer
+ * on: switch it, or their history would look empty and new lifts would be
+ * filed under the old team. Does nothing for anyone without `inactiveTeams`.
+ */
+function reconcileStoredTeams(profile: Profile): void {
+  if (typeof window === "undefined") return;
+  const inactive = profile.inactiveTeams;
+  if (!inactive || Object.keys(inactive).length === 0) return;
+  const scopes = profile.teamScopes ?? [];
+  const gone = (team: Team) => Boolean(inactive[team]) && !scopes.includes(team);
+  try {
+    const storedScopes = getStoredTeamScopes();
+    if (storedScopes.some(gone)) {
+      setStoredTeamScopes(scopes);
+    }
+    const selection = getStoredTeamSelection();
+    if (selection && gone(selection)) {
+      const moved = resolveMovedTeam(inactive, selection);
+      const next = moved && scopes.includes(moved) ? moved : profile.team ?? scopes[0] ?? "";
+      setStoredTeamSelection(next && !gone(next as Team) ? next : "");
+    }
+  } catch (_) {
+    // storage unavailable: the profile itself is still right
+  }
 }
 
 export async function saveProfile(
@@ -2039,7 +2218,10 @@ export async function signInOrCreateAthleteAccount(
   // Skip passcode uniqueness check - athletes are unique by name/email
   // Passcode can be reused as long as the first+last name combination is unique
 
-  const resolvedTeam = options.team ? normalizeTeam(options.team) : normalizeTeam(existingProfile?.team);
+  // An athlete who was moved up may still pick their old team out of habit.
+  const resolvedTeam = options.team
+    ? resolveMovedTeam(existingProfile?.inactiveTeams, normalizeTeam(options.team))
+    : normalizeTeam(existingProfile?.team);
   const teamAnchor = normalizeTeam(existingProfile?.teamAnchor ?? existingProfile?.team) ?? resolvedTeam;
   const existingTeamData = normalizeTeamTrainingMap(existingProfile?.teamData);
   const activeState = resolvedTeam ? existingTeamData[resolvedTeam] : undefined;
@@ -2110,6 +2292,9 @@ export type CreateAthleteAccountOptions = {
 export type CreateAthleteAccountResult = {
   profile: Profile;
   createdAccount: boolean;
+  // Set when the athlete already existed but had graduated from, left or
+  // moved up from this team: adding them puts them back on its roster.
+  restoredTeam?: Team;
 };
 
 export async function createAthleteAccount(
@@ -2276,10 +2461,52 @@ export async function createAthleteAccount(
     console.warn("Failed to sign out secondary auth", err);
   }
 
+  // A coach adding someone to a team is the plain way to bring them back.
+  let restoredTeam: Team | undefined;
+  if (resolvedTeam && existingProfile?.inactiveTeams?.[resolvedTeam]) {
+    await setAthleteTeamInactive(uid, resolvedTeam, null);
+    restoredTeam = resolvedTeam;
+  }
+
   return {
     profile,
     createdAccount,
+    ...(restoredTeam ? { restoredTeam } : {}),
   };
+}
+
+/**
+ * Hide an athlete from one team's roster (graduated, left), or put them back
+ * with `info: null`. Touches only that one entry, so nothing else on the
+ * profile can be overwritten by it, and no other save can overwrite it.
+ */
+export async function setAthleteTeamInactive(
+  uid: string,
+  team: Team,
+  info: InactiveTeamInfo | null
+): Promise<void> {
+  const database = resolveHandles()?.db;
+  if (!database) {
+    throw new Error("Firebase is not available to update this athlete right now.");
+  }
+  const normalizedTeam = normalizeTeam(team);
+  if (!uid || !normalizedTeam) {
+    throw new Error("Pick an athlete and a team first.");
+  }
+  const actorUid = resolveHandles()?.auth?.currentUser?.uid;
+  const entry = info
+    ? {
+        reason: info.reason,
+        ...(info.reason === "movedUp" && info.to ? { to: info.to } : {}),
+        ...(info.seasonId ? { seasonId: info.seasonId } : {}),
+        ...(info.rolloverId ? { rolloverId: info.rolloverId } : {}),
+        at: info.at ?? Date.now(),
+        ...(info.by ?? actorUid ? { by: info.by ?? actorUid } : {}),
+      }
+    : deleteField();
+  await updateDoc(profRef(database, uid), {
+    [`inactiveTeams.${normalizedTeam}`]: entry,
+  });
 }
 
 // listRoster via collectionGroup("profile")
@@ -2296,9 +2523,20 @@ export type RosterEntry = {
   teamAnchor?: Team;
   accessCode?: string | null;
   roles?: string[];
+  // Teams this person graduated from, left or moved up from. Only filled when
+  // listRoster is asked to include inactive athletes.
+  inactiveTeams?: InactiveTeamMap;
 };
 
-export async function listRoster(): Promise<RosterEntry[]> {
+/**
+ * Everyone with a profile. `teamScopes` holds only the teams an athlete is
+ * still on, and an athlete on none is left out. Pass `includeInactive` for the
+ * roster's "Graduated / left" view: nobody is left out, and each row carries
+ * `inactiveTeams` (the teams they are no longer on, and why).
+ */
+export async function listRoster(options?: {
+  includeInactive?: boolean;
+}): Promise<RosterEntry[]> {
   const handles = resolveHandles();
   const database = handles?.db;
   if (!database) return [];
@@ -2325,18 +2563,36 @@ export async function listRoster(): Promise<RosterEntry[]> {
         console.warn(`Failed to load roles for ${uid}`, err);
       }
 
-      const team = normalizeTeam(data.team);
-      const teamAnchor = normalizeTeam(data.teamAnchor ?? data.team);
-      const teamData = normalizeTeamTrainingMap(data.teamData);
-      const teamScopes = mergeTeamScopes(
+      const storedTeam = normalizeTeam(data.team);
+      const storedAnchor = normalizeTeam(data.teamAnchor ?? data.team);
+      const storedTeamData = normalizeTeamTrainingMap(data.teamData);
+      const storedScopes = mergeTeamScopes(
         sanitizeTeamScopeArray(data.teamScopes),
-        teamAnchor,
-        team,
-        Object.keys(teamData)
+        storedAnchor,
+        storedTeam,
+        Object.keys(storedTeamData)
           .map((entry) => normalizeTeam(entry))
           .filter((entry): entry is Team => Boolean(entry))
       );
-      return {
+      const inactiveTeams = normalizeInactiveTeams(data.inactiveTeams);
+      const hasInactive = Object.keys(inactiveTeams).length > 0;
+      const active = applyTeamStatus(
+        {
+          team: storedTeam,
+          teamAnchor: storedAnchor,
+          teamScopes: storedScopes,
+          teamData: storedTeamData,
+        },
+        inactiveTeams,
+        { forRoster: true }
+      );
+      // Staff are never hidden: only athletes are rolled into a season.
+      const onNoTeam = hasInactive && active.teamScopes.length === 0 && roles.length === 0;
+      if (onNoTeam && !options?.includeInactive) return null;
+      const activeAnchor = hasInactive
+        ? active.teamAnchor ?? active.team ?? active.teamScopes[0]
+        : storedAnchor ?? storedTeam;
+      const row: RosterEntry = {
         uid,
         firstName: data.firstName,
         lastName: data.lastName,
@@ -2344,16 +2600,18 @@ export async function listRoster(): Promise<RosterEntry[]> {
         createdAt: toMillis(data.createdAt) || undefined,
         updatedAt: toMillis(data.updatedAt) || undefined,
         updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : null,
-        team: teamAnchor ?? team,
-        teamAnchor: teamAnchor ?? team,
-        teamScopes,
+        team: activeAnchor ?? storedAnchor ?? storedTeam,
+        teamAnchor: activeAnchor ?? storedAnchor ?? storedTeam,
+        teamScopes: active.teamScopes,
         accessCode: data.accessCode ?? null,
         roles,
+        ...(hasInactive && options?.includeInactive ? { inactiveTeams } : {}),
       };
+      return row;
     })
   );
 
-  return rows;
+  return rows.filter((row): row is RosterEntry => row !== null);
 }
 
 export async function backfillCreatedAtDates(): Promise<{ updated: number; skipped: number; errors: number }> {
@@ -2490,7 +2748,27 @@ export type AttendanceSheet = {
   lockedDates: Record<string, boolean>;
   reviewedDuplicatePairKeys?: string[];
   updatedAt?: number;
+  // The season this copy of the sheet was loaded in (null before a team's
+  // first season). Sent back with every save, so a copy from an earlier season
+  // can never be written over the current one. Keep it when copying a sheet.
+  seasonId?: string | null;
 };
+
+/** Thrown when a sheet save or lock comes from a copy loaded in an earlier season. */
+export class AttendanceSeasonChangedError extends Error {
+  code = "attendance/season-changed" as const;
+  constructor() {
+    super(
+      "A new season was started for this team, so this change was not saved. The page now shows the new sheet."
+    );
+    this.name = "AttendanceSeasonChangedError";
+  }
+}
+
+export const isAttendanceSeasonChanged = (
+  err: unknown
+): err is AttendanceSeasonChangedError =>
+  (err as { code?: unknown } | null)?.code === "attendance/season-changed";
 
 export type AttendanceTeamStatus = {
   team: Team;
@@ -2539,7 +2817,13 @@ const defaultAttendanceSheet = (team: Team): AttendanceSheet => ({
   lockedDates: {},
   reviewedDuplicatePairKeys: [],
   updatedAt: undefined,
+  seasonId: null,
 });
+
+const readSheetSeasonId = (data: unknown): string | null => {
+  const value = (data as { seasonId?: unknown } | null | undefined)?.seasonId;
+  return typeof value === "string" && value ? value : null;
+};
 
 const formatLocalDateInput = (value: Date): string => {
   const local = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
@@ -3279,11 +3563,28 @@ const normalizeAttendanceSheet = (
     lockedDates: sessionState.lockedDates,
     reviewedDuplicatePairKeys,
     updatedAt,
+    seasonId: readSheetSeasonId(input),
   };
 };
 
 const attendanceDocRef = (database: Firestore, team: Team) =>
   doc(database, "attendance", team);
+
+// Locks and check-in reviews work on the sheet as it is on the server, so they
+// cannot write stale marks. `expectedSeasonId` (the season the page was showing)
+// stops them acting on a date from a season that has since been closed.
+type AttendanceSeasonGuard = { expectedSeasonId?: string | null };
+
+const assertAttendanceSeason = (
+  snap: DocumentSnapshot,
+  guard: AttendanceSeasonGuard | undefined
+) => {
+  if (!guard || guard.expectedSeasonId === undefined) return;
+  const stored = snap.exists() ? readSheetSeasonId(snap.data()) : null;
+  if (stored !== (guard.expectedSeasonId ?? null)) {
+    throw new AttendanceSeasonChangedError();
+  }
+};
 
 export async function loadAttendanceSheet(
   team: Team
@@ -3385,11 +3686,35 @@ export async function saveAttendanceSheet(
     lockedDates: cleanLockedDates,
     reviewedDuplicatePairKeys: cleanReviewedDuplicatePairKeys,
     updatedAt: serverTimestamp(),
+    // The rules compare these with the stored sheet: a copy loaded in an
+    // earlier season, or a build from before seasons existed, is refused.
+    seasonId: sheet.seasonId ?? null,
+    seasonWriteAt: serverTimestamp(),
   };
 
   if (database) {
     const ref = attendanceDocRef(database, sheet.team);
-    await setDoc(ref, payload, { merge: true });
+    try {
+      await setDoc(ref, payload, { merge: true });
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "permission-denied") {
+        let storedSeasonId: string | null | undefined;
+        try {
+          const fresh = await getDoc(ref);
+          storedSeasonId = fresh.exists() ? readSheetSeasonId(fresh.data()) : null;
+          if (fresh.exists() && storedSeasonId !== (sheet.seasonId ?? null)) {
+            // Drop the cached copy too, or it would be offered again offline.
+            writeAttendanceLocal(normalizeAttendanceSheet(fresh.data(), sheet.team));
+          }
+        } catch (_) {
+          storedSeasonId = undefined;
+        }
+        if (storedSeasonId !== undefined && storedSeasonId !== (sheet.seasonId ?? null)) {
+          throw new AttendanceSeasonChangedError();
+        }
+      }
+      throw err;
+    }
     const statusRef = attendanceStatusDocRef(database, sheet.team);
     await setDoc(
       statusRef,
@@ -3415,6 +3740,7 @@ export async function saveAttendanceSheet(
     lockedDates: cleanLockedDates,
     reviewedDuplicatePairKeys: cleanReviewedDuplicatePairKeys,
     updatedAt: Date.now(),
+    seasonId: sheet.seasonId ?? null,
   });
 }
 
@@ -3851,6 +4177,7 @@ export async function reviewAttendanceCheckin(options: {
   uid: string;
   status: "approved" | "rejected";
   reviewedByName?: string;
+  expectedSeasonId?: string | null;
 }): Promise<void> {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -3884,6 +4211,7 @@ export async function reviewAttendanceCheckin(options: {
 
     const attendanceSnap = await tx.get(attendanceRef);
     const statusSnap = await tx.get(statusRef);
+    assertAttendanceSeason(attendanceSnap, options);
     const baseSheet = attendanceSnap.exists()
       ? normalizeAttendanceSheet(attendanceSnap.data(), team)
       : defaultAttendanceSheet(team);
@@ -4009,6 +4337,7 @@ export async function reviewAttendanceCheckin(options: {
         sessionLocks: nextSessionLocks,
         lockedDates: nextLockedDates,
         updatedAt: serverTimestamp(),
+        seasonWriteAt: serverTimestamp(),
       },
       { merge: true }
     );
@@ -4116,7 +4445,8 @@ export async function setAttendanceDateLocked(
   team: Team,
   date: string,
   locked: boolean,
-  reviewedByName?: string
+  reviewedByName?: string,
+  guard?: AttendanceSeasonGuard
 ): Promise<{ autoApprovedPending: number }> {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -4141,6 +4471,7 @@ export async function setAttendanceDateLocked(
     const statusRef = attendanceStatusDocRef(database, team);
     const attendanceSnap = await tx.get(attendanceRef);
     const statusSnap = await tx.get(statusRef);
+    assertAttendanceSeason(attendanceSnap, guard);
 
     const baseSheet = attendanceSnap.exists()
       ? normalizeAttendanceSheet(attendanceSnap.data(), team)
@@ -4298,6 +4629,7 @@ export async function setAttendanceDateLocked(
         sessionLocks,
         lockedDates,
         updatedAt: serverTimestamp(),
+        seasonWriteAt: serverTimestamp(),
       },
       { merge: true }
     );
@@ -4321,7 +4653,8 @@ export async function setAttendanceSessionLocked(
   team: Team,
   date: string,
   sessionKey: string,
-  locked: boolean
+  locked: boolean,
+  guard?: AttendanceSeasonGuard
 ): Promise<void> {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -4355,6 +4688,7 @@ export async function setAttendanceSessionLocked(
     const statusRef = attendanceStatusDocRef(database, team);
     const attendanceSnap = await tx.get(attendanceRef);
     const statusSnap = await tx.get(statusRef);
+    assertAttendanceSeason(attendanceSnap, guard);
 
     const baseSheet = attendanceSnap.exists()
       ? normalizeAttendanceSheet(attendanceSnap.data(), team)
@@ -4416,6 +4750,7 @@ export async function setAttendanceSessionLocked(
         sessionLocks,
         lockedDates,
         updatedAt: serverTimestamp(),
+        seasonWriteAt: serverTimestamp(),
       },
       { merge: true }
     );
@@ -4846,15 +5181,42 @@ export async function saveRemaxEvent(
   await addDoc(col, payload);
 }
 
+// One team, or several for "All time" views (see historyTeams).
+type SessionTeamFilter = Team | Team[];
+
+const toTeamFilter = (team?: SessionTeamFilter): Team[] | undefined => {
+  const list = (Array.isArray(team) ? team : team ? [team] : [])
+    .map((entry) => normalizeTeam(entry))
+    .filter((entry): entry is Team => Boolean(entry));
+  return list.length ? list : undefined;
+};
+
+const inTeamFilter = (sessionTeam: Team | undefined, filter: Team[] | undefined): boolean =>
+  !filter || !sessionTeam || filter.includes(sessionTeam);
+
+/**
+ * The teams whose lifts make up an athlete's full history on `team`: the team
+ * itself plus any team they graduated from or left. Without this, lifts logged
+ * for a team an athlete is no longer on would have no screen to appear on.
+ */
+export function historyTeams(
+  source: { inactiveTeams?: InactiveTeamMap } | null | undefined,
+  team: Team | undefined
+): SessionTeamFilter | undefined {
+  const gone = Object.keys(source?.inactiveTeams ?? {}) as Team[];
+  if (!team || gone.length === 0) return team;
+  return Array.from(new Set([team, ...gone]));
+}
+
 export async function recentSessions(
   lift: Lift,
   count = 10,
   targetUid?: string,
-  team?: Team
+  team?: SessionTeamFilter
 ): Promise<SessionRecord[]> {
   const handles = resolveHandles();
   const database = handles?.db;
-  const teamFilter = team ? normalizeTeam(team) : undefined;
+  const teamFilter = toTeamFilter(team);
 
   if (targetUid) {
     if (!database) return [];
@@ -4873,9 +5235,7 @@ export async function recentSessions(
           })
         )
         .filter((s) => s.lift === lift)
-        .filter((s) =>
-          teamFilter ? s.team === teamFilter || !s.team : true
-        );
+        .filter((s) => inTeamFilter(s.team, teamFilter));
       return remote.slice(0, count);
     } catch (err) {
       console.warn("recentSessions coach query failed", err);
@@ -4885,7 +5245,7 @@ export async function recentSessions(
 
   const local = readLocalSessions()
     .filter((s) => s.lift === lift)
-    .filter((s) => (teamFilter ? s.team === teamFilter || !s.team : true));
+    .filter((s) => inTeamFilter(s.team, teamFilter));
   const localSorted = local
     .map((s) =>
       normalizeSession(s, { source: "local", uid: s.uid ?? LOCAL_UID })
@@ -4918,9 +5278,7 @@ export async function recentSessions(
         })
       )
       .filter((s) => s.lift === lift)
-      .filter((s) =>
-        teamFilter ? s.team === teamFilter || !s.team : true
-      );
+      .filter((s) => inTeamFilter(s.team, teamFilter));
 
     const combined = [...remote, ...localSorted];
     combined.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -5198,12 +5556,12 @@ export async function deleteAthlete(uid: string): Promise<DeleteAthleteResult> {
 export async function fetchAthleteSessions(
   uid: string,
   count = 12,
-  team?: Team
+  team?: SessionTeamFilter
 ): Promise<SessionRecord[]> {
   const handles = resolveHandles();
   const database = handles?.db;
   if (!database) return [];
-  const teamFilter = team ? normalizeTeam(team) : undefined;
+  const teamFilter = toTeamFilter(team);
   try {
     const col = collection(database, "athletes", uid, "sessions");
     const snap = await getDocs(
@@ -5217,9 +5575,7 @@ export async function fetchAthleteSessions(
           source: "remote",
         })
       )
-      .filter((session) =>
-        teamFilter ? session.team === teamFilter || !session.team : true
-      );
+      .filter((session) => inTeamFilter(session.team, teamFilter));
   } catch (err) {
     return [];
   }
@@ -5526,7 +5882,7 @@ export async function syncLocalSessionsToFirebase(): Promise<number> {
 
 export async function fetchTeamProfiles(
   team: Team,
-  options?: { excludeRoles?: string[] }
+  options?: { excludeRoles?: string[]; includeInactive?: boolean }
 ): Promise<Profile[]> {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -5539,23 +5895,46 @@ export async function fetchTeamProfiles(
   snap.forEach((docSnap) => {
     const data = docSnap.data();
     const uid = data.uid || docSnap.ref.path.split("/")[1];
-    const pTeam = normalizeTeam(data.team);
-    const pTeamAnchor = normalizeTeam(data.teamAnchor ?? data.team);
-    const teamData = normalizeTeamTrainingMap(data.teamData);
-    const teamDataTeams = Object.keys(teamData)
+    const storedTeam = normalizeTeam(data.team);
+    const storedAnchor = normalizeTeam(data.teamAnchor ?? data.team);
+    const storedTeamData = normalizeTeamTrainingMap(data.teamData);
+    const teamDataTeams = Object.keys(storedTeamData)
       .map((entry) => normalizeTeam(entry))
       .filter((entry): entry is Team => Boolean(entry));
-    const teamScopes = mergeTeamScopes(
+    const inactiveTeams = normalizeInactiveTeams(data.inactiveTeams);
+    const storedScopes = mergeTeamScopes(
       sanitizeTeamScopeArray(data.teamScopes),
-      pTeamAnchor,
-      pTeam,
+      storedAnchor,
+      storedTeam,
       teamDataTeams
     );
-    const inRequestedTeam =
-      pTeam === team ||
-      pTeamAnchor === team ||
-      teamScopes.includes(team) ||
-      Boolean(teamData[team]);
+    const active = applyTeamStatus(
+      {
+        team: storedTeam,
+        teamAnchor: storedAnchor,
+        teamScopes: storedScopes,
+        teamData: storedTeamData,
+      },
+      inactiveTeams,
+      { forRoster: true }
+    );
+    const inactiveHere = Boolean(inactiveTeams[team]);
+    if (inactiveHere && !options?.includeInactive) return;
+    // Graduated and left athletes keep the team they were on, for coaches who
+    // open their history; everyone else is where the season put them.
+    const membership = inactiveHere
+      ? {
+          team: storedTeam,
+          teamAnchor: storedAnchor,
+          teamScopes: storedScopes,
+          teamData: storedTeamData,
+        }
+      : active;
+    const pTeam = membership.team;
+    const pTeamAnchor = membership.teamAnchor;
+    const teamScopes = membership.teamScopes;
+    const teamData = membership.teamData;
+    const inRequestedTeam = inactiveHere || teamScopes.includes(team);
 
     if (!inRequestedTeam) return;
 

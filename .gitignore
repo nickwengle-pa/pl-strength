@@ -22,3 +22,6 @@ Thumbs.db
 # Firebase Secret Manager)
 .secret.local
 *-debug.log
+
+# Season engine compiled for the emulator tests (tests/buildSeason.mjs)
+tests/.build/
