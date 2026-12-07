@@ -44,7 +44,7 @@ import { ActiveAthleteProvider } from "./context/ActiveAthleteContext";
 import { ToastProvider } from "./context/ToastContext";
 
 // App version - keep in sync with main.tsx
-export const APP_VERSION = '3.0.8';
+export const APP_VERSION = '3.0.9';
 
 export default function App() {
   const { user, initializing, signingInWithLink } = useAuth();

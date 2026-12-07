@@ -92,9 +92,10 @@ export default function AdminV2() {
   const [adminCodeDraft, setAdminCodeDraft] = useState("");
   const [adminCodeConfirm, setAdminCodeConfirm] = useState("");
   const [showCodes, setShowCodes] = useState(false);
-  const [savingCodes, setSavingCodes] = useState(false);
-  const [codesConfirmOpen, setCodesConfirmOpen] = useState(false);
-  const [codesNotice, setCodesNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [savingRole, setSavingRole] = useState<"coach" | "admin" | null>(null);
+  const [pendingCodeUpdate, setPendingCodeUpdate] = useState<"coach" | "admin" | null>(null);
+  const [coachNotice, setCoachNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [adminNotice, setAdminNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -191,73 +192,65 @@ export default function AdminV2() {
   const trimmedCoachCode = coachCodeDraft.trim();
   const trimmedAdminCode = adminCodeDraft.trim();
 
-  const codesDraftError = (() => {
-    if (!trimmedCoachCode && !trimmedAdminCode) return null;
-    if (trimmedCoachCode) {
-      const err = validateStaffCodeDraft("Coach code", trimmedCoachCode);
-      if (err) return err;
-      if (trimmedCoachCode.toUpperCase() !== coachCodeConfirm.trim().toUpperCase()) {
-        return "Coach code confirmation does not match.";
-      }
-    }
-    if (trimmedAdminCode) {
-      const err = validateStaffCodeDraft("Admin code", trimmedAdminCode);
-      if (err) return err;
-      if (trimmedAdminCode.toUpperCase() !== adminCodeConfirm.trim().toUpperCase()) {
-        return "Admin code confirmation does not match.";
-      }
-    }
-    if (
-      trimmedCoachCode &&
-      trimmedAdminCode &&
-      trimmedCoachCode.toUpperCase() === trimmedAdminCode.toUpperCase()
-    ) {
-      return "Coach code and admin code must be different.";
+  const coachDraftError = (() => {
+    if (!trimmedCoachCode) return null;
+    const err = validateStaffCodeDraft("Coach code", trimmedCoachCode);
+    if (err) return err;
+    if (trimmedCoachCode.toUpperCase() !== coachCodeConfirm.trim().toUpperCase()) {
+      return "Coach code confirmation does not match.";
     }
     return null;
   })();
 
-  const canSaveCodes =
-    !savingCodes && Boolean(trimmedCoachCode || trimmedAdminCode) && !codesDraftError;
+  const adminDraftError = (() => {
+    if (!trimmedAdminCode) return null;
+    const err = validateStaffCodeDraft("Admin code", trimmedAdminCode);
+    if (err) return err;
+    if (trimmedAdminCode.toUpperCase() !== adminCodeConfirm.trim().toUpperCase()) {
+      return "Admin code confirmation does not match.";
+    }
+    return null;
+  })();
 
-  const codesChangeSummary =
-    trimmedCoachCode && trimmedAdminCode
-      ? "both the Coach code and the Admin code"
-      : trimmedCoachCode
-      ? "the Coach code"
-      : "the Admin code";
+  const canSaveCoachCode = savingRole === null && Boolean(trimmedCoachCode) && !coachDraftError;
+  const canSaveAdminCode = savingRole === null && Boolean(trimmedAdminCode) && !adminDraftError;
 
-  const handleSaveCodes = async () => {
-    if (!canSaveCodes) return;
-    setSavingCodes(true);
-    setCodesNotice(null);
+  const handleSaveCode = async (target: "coach" | "admin") => {
+    if (savingRole !== null) return;
+    const value = target === "coach" ? trimmedCoachCode : trimmedAdminCode;
+    if (!value) return;
+    setSavingRole(target);
+    if (target === "coach") setCoachNotice(null);
+    else setAdminNotice(null);
     try {
-      const result = await updateStaffCodes({
-        coachCode: trimmedCoachCode || undefined,
-        adminCode: trimmedAdminCode || undefined,
-      });
+      const result = await updateStaffCodes(
+        target === "coach" ? { coachCode: value } : { adminCode: value }
+      );
       setCodesStatus(result.status);
-      setCoachCodeDraft("");
-      setCoachCodeConfirm("");
-      setAdminCodeDraft("");
-      setAdminCodeConfirm("");
-      const what =
-        result.updated.coach && result.updated.admin
-          ? "Coach and Admin codes updated."
-          : result.updated.coach
-          ? "Coach code updated."
-          : "Admin code updated.";
-      setCodesNotice({
-        kind: "success",
-        text: `${what} New sign-ins will require the updated code right away.`,
-      });
+      if (target === "coach") {
+        setCoachCodeDraft("");
+        setCoachCodeConfirm("");
+        setCoachNotice({
+          kind: "success",
+          text: "Coach code updated. New coach sign-ins will require this code right away.",
+        });
+      } else {
+        setAdminCodeDraft("");
+        setAdminCodeConfirm("");
+        setAdminNotice({
+          kind: "success",
+          text: "Admin code updated. New admin sign-ins will require this code right away.",
+        });
+      }
     } catch (err: any) {
-      setCodesNotice({
-        kind: "error",
-        text: err?.message ?? "Could not update sign-in codes. Try again.",
-      });
+      const notice = {
+        kind: "error" as const,
+        text: err?.message ?? `Could not update the ${target} code. Try again.`,
+      };
+      if (target === "coach") setCoachNotice(notice);
+      else setAdminNotice(notice);
     } finally {
-      setSavingCodes(false);
+      setSavingRole(null);
     }
   };
 
@@ -277,12 +270,18 @@ export default function AdminV2() {
         variant="danger"
       />
       <ConfirmModal
-        isOpen={codesConfirmOpen}
-        title="Update Sign-In Codes?"
-        message={`Save ${codesChangeSummary}? New coach/admin sign-ins will require the new code immediately. Anyone already signed in stays signed in.`}
-        confirmLabel="Update Codes"
-        onConfirm={() => void handleSaveCodes()}
-        onCancel={() => setCodesConfirmOpen(false)}
+        isOpen={pendingCodeUpdate !== null}
+        title={pendingCodeUpdate === "coach" ? "Update Coach Code?" : "Update Admin Code?"}
+        message={
+          pendingCodeUpdate === "coach"
+            ? "Save the new Coach code? New coach sign-ins will require it immediately. The Admin code will stay unchanged, and anyone already signed in stays signed in."
+            : "Save the new Admin code? New admin sign-ins will require it immediately. The Coach code will stay unchanged, and anyone already signed in stays signed in."
+        }
+        confirmLabel={pendingCodeUpdate === "coach" ? "Update Coach Code" : "Update Admin Code"}
+        onConfirm={() => {
+          if (pendingCodeUpdate) void handleSaveCode(pendingCodeUpdate);
+        }}
+        onCancel={() => setPendingCodeUpdate(null)}
         variant="warning"
       />
 
@@ -435,17 +434,25 @@ export default function AdminV2() {
           >
             <div className="space-y-5">
               <p className="text-xs text-v2-ink-400">
-                Change the shared Coach code, Admin code, or both from any admin login. Leave a
-                field blank to keep its current code. Codes are not case sensitive, must be 6–32
-                characters with both letters and numbers, and cannot match each other.
+                Change the Coach code or the Admin code independently from any admin login. Codes
+                are not case sensitive, must be 6–32 characters with both letters and numbers, and
+                cannot match each other. Stored hashed on the server — existing codes are never
+                displayed.
               </p>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-3.5 py-2.5">
-                  <div className="font-v2-heading text-[10px] uppercase tracking-[0.2em] text-v2-ink-500">
+              {/* Coach Code form */}
+              <form
+                className="space-y-3 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 p-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canSaveCoachCode) setPendingCodeUpdate("coach");
+                }}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="font-v2-heading text-xs uppercase tracking-[0.18em] text-v2-ink-50">
                     Coach Code
                   </div>
-                  <div className="mt-1 text-xs text-v2-ink-200">
+                  <div className="text-xs text-v2-ink-400">
                     {codesStatusLoading
                       ? "Checking status…"
                       : codesStatus
@@ -453,27 +460,6 @@ export default function AdminV2() {
                       : "Server-managed"}
                   </div>
                 </div>
-                <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-3.5 py-2.5">
-                  <div className="font-v2-heading text-[10px] uppercase tracking-[0.2em] text-v2-ink-500">
-                    Admin Code
-                  </div>
-                  <div className="mt-1 text-xs text-v2-ink-200">
-                    {codesStatusLoading
-                      ? "Checking status…"
-                      : codesStatus
-                      ? formatCodeStatusLine(codesStatus.admin)
-                      : "Server-managed"}
-                  </div>
-                </div>
-              </div>
-
-              <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (canSaveCodes) setCodesConfirmOpen(true);
-                }}
-              >
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1">
                     <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
@@ -484,13 +470,13 @@ export default function AdminV2() {
                       value={coachCodeDraft}
                       onChange={(e) => {
                         setCoachCodeDraft(e.target.value);
-                        setCodesNotice(null);
+                        setCoachNotice(null);
                       }}
-                      placeholder="Leave blank to keep current"
+                      placeholder="Enter new coach code"
                       maxLength={32}
                       autoComplete="new-password"
                       spellCheck={false}
-                      disabled={savingCodes}
+                      disabled={savingRole !== null}
                       className="field-v2"
                     />
                   </label>
@@ -503,18 +489,60 @@ export default function AdminV2() {
                       value={coachCodeConfirm}
                       onChange={(e) => {
                         setCoachCodeConfirm(e.target.value);
-                        setCodesNotice(null);
+                        setCoachNotice(null);
                       }}
                       placeholder="Retype new coach code"
                       maxLength={32}
                       autoComplete="new-password"
                       spellCheck={false}
-                      disabled={savingCodes || !trimmedCoachCode}
+                      disabled={savingRole !== null || !trimmedCoachCode}
                       className="field-v2 disabled:opacity-50"
                     />
                   </label>
                 </div>
+                {coachDraftError && <p className="text-xs text-v2-warn-300">{coachDraftError}</p>}
+                {coachNotice && (
+                  <div
+                    className={`rounded-v2-sm border px-3.5 py-2.5 text-xs ${
+                      coachNotice.kind === "success"
+                        ? "border-v2-success-600/60 bg-v2-success-600/10 text-v2-success-300"
+                        : "border-v2-danger-600/60 bg-v2-danger-600/10 text-v2-danger-300"
+                    }`}
+                  >
+                    {coachNotice.text}
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={!canSaveCoachCode}
+                    className="btn-v2-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {savingRole === "coach" ? "Updating…" : "Update Coach Code"}
+                  </button>
+                </div>
+              </form>
 
+              {/* Admin Code form */}
+              <form
+                className="space-y-3 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 p-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canSaveAdminCode) setPendingCodeUpdate("admin");
+                }}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="font-v2-heading text-xs uppercase tracking-[0.18em] text-v2-ink-50">
+                    Admin Code
+                  </div>
+                  <div className="text-xs text-v2-ink-400">
+                    {codesStatusLoading
+                      ? "Checking status…"
+                      : codesStatus
+                      ? formatCodeStatusLine(codesStatus.admin)
+                      : "Server-managed"}
+                  </div>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1">
                     <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
@@ -525,13 +553,13 @@ export default function AdminV2() {
                       value={adminCodeDraft}
                       onChange={(e) => {
                         setAdminCodeDraft(e.target.value);
-                        setCodesNotice(null);
+                        setAdminNotice(null);
                       }}
-                      placeholder="Leave blank to keep current"
+                      placeholder="Enter new admin code"
                       maxLength={32}
                       autoComplete="new-password"
                       spellCheck={false}
-                      disabled={savingCodes}
+                      disabled={savingRole !== null}
                       className="field-v2"
                     />
                   </label>
@@ -544,44 +572,36 @@ export default function AdminV2() {
                       value={adminCodeConfirm}
                       onChange={(e) => {
                         setAdminCodeConfirm(e.target.value);
-                        setCodesNotice(null);
+                        setAdminNotice(null);
                       }}
                       placeholder="Retype new admin code"
                       maxLength={32}
                       autoComplete="new-password"
                       spellCheck={false}
-                      disabled={savingCodes || !trimmedAdminCode}
+                      disabled={savingRole !== null || !trimmedAdminCode}
                       className="field-v2 disabled:opacity-50"
                     />
                   </label>
                 </div>
-
-                {codesDraftError && (
-                  <p className="text-xs text-v2-warn-300">{codesDraftError}</p>
-                )}
-
-                {codesNotice && (
+                {adminDraftError && <p className="text-xs text-v2-warn-300">{adminDraftError}</p>}
+                {adminNotice && (
                   <div
                     className={`rounded-v2-sm border px-3.5 py-2.5 text-xs ${
-                      codesNotice.kind === "success"
+                      adminNotice.kind === "success"
                         ? "border-v2-success-600/60 bg-v2-success-600/10 text-v2-success-300"
                         : "border-v2-danger-600/60 bg-v2-danger-600/10 text-v2-danger-300"
                     }`}
                   >
-                    {codesNotice.text}
+                    {adminNotice.text}
                   </div>
                 )}
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <span className="text-xs text-v2-ink-500">
-                    Codes are stored hashed on the server — existing codes are never displayed.
-                  </span>
+                <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={!canSaveCodes}
+                    disabled={!canSaveAdminCode}
                     className="btn-v2-primary disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {savingCodes ? "Updating…" : "Save New Codes"}
+                    {savingRole === "admin" ? "Updating…" : "Update Admin Code"}
                   </button>
                 </div>
               </form>

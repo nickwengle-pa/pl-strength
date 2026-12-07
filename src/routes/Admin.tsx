@@ -27,34 +27,29 @@ export default function Admin() {
   const [accessHistory, setAccessHistory] = useState<AccessHistory[]>([]);
   const [coachCodeDraft, setCoachCodeDraft] = useState("");
   const [adminCodeDraft, setAdminCodeDraft] = useState("");
-  const [savingCodes, setSavingCodes] = useState(false);
+  const [savingRole, setSavingRole] = useState<"coach" | "admin" | null>(null);
   const [codesNotice, setCodesNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
-  const handleSaveCodes = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const coachCode = coachCodeDraft.trim();
-    const adminCode = adminCodeDraft.trim();
-    if (!coachCode && !adminCode) return;
-    setSavingCodes(true);
+  const handleSaveCode = async (target: "coach" | "admin") => {
+    const value = target === "coach" ? coachCodeDraft.trim() : adminCodeDraft.trim();
+    if (!value || savingRole !== null) return;
+    setSavingRole(target);
     setCodesNotice(null);
     try {
-      const result = await updateStaffCodes({
-        coachCode: coachCode || undefined,
-        adminCode: adminCode || undefined,
+      await updateStaffCodes(target === "coach" ? { coachCode: value } : { adminCode: value });
+      if (target === "coach") setCoachCodeDraft("");
+      else setAdminCodeDraft("");
+      setCodesNotice({
+        kind: "success",
+        text: target === "coach" ? "Coach code updated." : "Admin code updated.",
       });
-      setCoachCodeDraft("");
-      setAdminCodeDraft("");
-      const what =
-        result.updated.coach && result.updated.admin
-          ? "Coach and Admin codes updated."
-          : result.updated.coach
-          ? "Coach code updated."
-          : "Admin code updated.";
-      setCodesNotice({ kind: "success", text: what });
     } catch (err: any) {
-      setCodesNotice({ kind: "error", text: err?.message ?? "Could not update sign-in codes." });
+      setCodesNotice({
+        kind: "error",
+        text: err?.message ?? `Could not update the ${target} code.`,
+      });
     } finally {
-      setSavingCodes(false);
+      setSavingRole(null);
     }
   };
 
@@ -218,34 +213,61 @@ export default function Admin() {
       </div>
 
       {admin && (
-        <form
-          onSubmit={handleSaveCodes}
-          className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700 space-y-3"
-        >
+        <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700 space-y-3">
           <div className="font-medium text-gray-900">Coach & Admin Sign-In Codes</div>
           <p className="text-xs text-gray-500">
-            Leave a field blank to keep its current code. Codes must be 6–32 characters with letters
-            and numbers, and must be different from each other.
+            Update either code independently. Codes must be 6–32 characters with letters and
+            numbers, and cannot match each other.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
-            <input
-              type="password"
-              value={coachCodeDraft}
-              onChange={(e) => setCoachCodeDraft(e.target.value)}
-              placeholder="New Coach Code (optional)"
-              maxLength={32}
-              autoComplete="new-password"
-              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-            />
-            <input
-              type="password"
-              value={adminCodeDraft}
-              onChange={(e) => setAdminCodeDraft(e.target.value)}
-              placeholder="New Admin Code (optional)"
-              maxLength={32}
-              autoComplete="new-password"
-              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-            />
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveCode("coach");
+              }}
+            >
+              <input
+                type="password"
+                value={coachCodeDraft}
+                onChange={(e) => setCoachCodeDraft(e.target.value)}
+                placeholder="New Coach Code"
+                maxLength={32}
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={savingRole !== null || !coachCodeDraft.trim()}
+                className="shrink-0 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {savingRole === "coach" ? "Saving..." : "Update Coach"}
+              </button>
+            </form>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveCode("admin");
+              }}
+            >
+              <input
+                type="password"
+                value={adminCodeDraft}
+                onChange={(e) => setAdminCodeDraft(e.target.value)}
+                placeholder="New Admin Code"
+                maxLength={32}
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={savingRole !== null || !adminCodeDraft.trim()}
+                className="shrink-0 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {savingRole === "admin" ? "Saving..." : "Update Admin"}
+              </button>
+            </form>
           </div>
           {codesNotice && (
             <div
@@ -256,14 +278,7 @@ export default function Admin() {
               {codesNotice.text}
             </div>
           )}
-          <button
-            type="submit"
-            disabled={savingCodes || (!coachCodeDraft.trim() && !adminCodeDraft.trim())}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-          >
-            {savingCodes ? "Updating..." : "Save New Codes"}
-          </button>
-        </form>
+        </div>
       )}
 
       {admin ? (
