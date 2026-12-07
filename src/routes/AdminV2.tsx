@@ -45,6 +45,35 @@ const formatCodeStatusLine = (slot: StaffCodeSlotStatus): string => {
   return slot.configured ? "Using initial server code" : "Not configured yet";
 };
 
+const SectionCard: React.FC<{
+  eyebrow: string;
+  title?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ eyebrow, title, action, children }) => (
+  <section className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
+    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-v2-surface-800 px-5 py-4">
+      <div className="space-y-2">
+        <div className="flex items-center gap-3">
+          <div className="h-px w-5 bg-v2-warn-600" />
+          <span className="font-v2-heading text-[11px] uppercase tracking-[0.22em] text-v2-warn-300">
+            {eyebrow}
+          </span>
+        </div>
+        {title && (
+          <h3 className="font-v2-heading text-lg uppercase tracking-tight text-v2-ink-50">
+            {title}
+          </h3>
+        )}
+      </div>
+      {action}
+    </header>
+    <div className="px-5 py-4 font-v2-body text-sm text-v2-ink-300">
+      {children}
+    </div>
+  </section>
+);
+
 export default function AdminV2() {
   const configured = hasFirebase();
   const { user } = useAuth();
@@ -231,35 +260,6 @@ export default function AdminV2() {
       setSavingCodes(false);
     }
   };
-
-  const SectionCard: React.FC<{
-    eyebrow: string;
-    title?: string;
-    action?: React.ReactNode;
-    children: React.ReactNode;
-  }> = ({ eyebrow, title, action, children }) => (
-    <section className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-v2-surface-800 px-5 py-4">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="h-px w-5 bg-v2-warn-600" />
-            <span className="font-v2-heading text-[11px] uppercase tracking-[0.22em] text-v2-warn-300">
-              {eyebrow}
-            </span>
-          </div>
-          {title && (
-            <h3 className="font-v2-heading text-lg uppercase tracking-tight text-v2-ink-50">
-              {title}
-            </h3>
-          )}
-        </div>
-        {action}
-      </header>
-      <div className="px-5 py-4 font-v2-body text-sm text-v2-ink-300">
-        {children}
-      </div>
-    </section>
-  );
 
   return (
     <div className="min-h-screen bg-v2-surface-950">
