@@ -2149,6 +2149,8 @@ export type AthleteSignInResult = {
   profile: Profile;
   createdAccount: boolean;
   credential: UserCredential | null;
+  /** The team the athlete is actually signed in for (after following any move-up). */
+  resolvedTeam?: Team;
 };
 
 export async function signInOrCreateAthleteAccount(
@@ -2268,6 +2270,9 @@ export async function signInOrCreateAthleteAccount(
     equipment: normalizeEquipment(existingProfile?.equipment),
     currentWeek,
     currentCycle,
+    ...(existingProfile?.inactiveTeams
+      ? { inactiveTeams: existingProfile.inactiveTeams }
+      : {}),
     ...carryProfileDetails(existingProfile),
   };
 
@@ -2279,6 +2284,7 @@ export async function signInOrCreateAthleteAccount(
     profile,
     createdAccount,
     credential,
+    resolvedTeam,
   };
 }
 

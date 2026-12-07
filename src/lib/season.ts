@@ -56,6 +56,8 @@ export type SeasonEntry = {
   startedAtMs: number;
   /** Set while a start is still running; cleared when it finishes. */
   activeRollover?: string | null;
+  /** Set while an undo is still running; cleared when it finishes. */
+  activeUndo?: string | null;
   previous: PastSeason[];
 };
 
@@ -288,6 +290,7 @@ export const parseSeasonEntry = (value: unknown): SeasonEntry | null => {
     rolloverId: text(raw.rolloverId) ?? seasonId,
     startedAtMs: typeof raw.startedAtMs === "number" ? raw.startedAtMs : startMs,
     activeRollover: text(raw.activeRollover),
+    activeUndo: text(raw.activeUndo),
     previous: Array.isArray(raw.previous)
       ? (raw.previous.map(parsePastSeason).filter(Boolean) as PastSeason[])
       : [],
@@ -618,7 +621,10 @@ export async function startSeason(
 
       const config = parseSeasonsConfig(cSnap.exists() ? cSnap.data() : null);
       const current = config.teams[plan.team] ?? null;
-      if (current?.activeRollover && current.activeRollover !== plan.rolloverId) {
+      if (
+        (current?.activeRollover && current.activeRollover !== plan.rolloverId) ||
+        current?.activeUndo
+      ) {
         throw new SeasonError("season/another-running");
       }
       if (current && plan.startDate <= current.startDate) {
@@ -629,7 +635,12 @@ export async function startSeason(
         const target = config.teams[plan.moveUpTarget];
         // The athletes' rows go onto the other team's NEW sheet, so that team
         // has to be in its new season already.
-        if (!target || target.activeRollover || target.startedAtMs <= (current?.startedAtMs ?? 0)) {
+        if (
+          !target ||
+          target.activeRollover ||
+          target.activeUndo ||
+          target.startedAtMs <= (current?.startedAtMs ?? 0)
+        ) {
           throw new SeasonError("season/start-target-first");
         }
       }
@@ -973,10 +984,16 @@ export async function undoSeason(
       seasonId,
       updatedAt: serverTimestamp(),
     });
+    // Keep the config entry marked with `activeUndo` until profiles, sessions,
+    // and any moved target rows are restored so an interrupted undo stays
+    // visible and resumable on the Seasons screen (and blocks conflicting starts
+    // or out-of-order varsity undos).
     tx.update(
       configRef(db),
-      new FieldPath("teams", team),
-      before.configEntry ? before.configEntry : deleteField(),
+      new FieldPath("teams", team, "activeUndo"),
+      rolloverId,
+      new FieldPath("teams", team, "activeRollover"),
+      deleteField(),
       "updatedAt",
       serverTimestamp()
     );
@@ -1038,10 +1055,29 @@ export async function undoSeason(
   }
 
   onProgress?.({ step: "finish" });
-  await updateDoc(jRef, {
-    status: "undone",
-    undoneAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (tx) => {
+    const [jSnap, cSnap] = [await tx.get(jRef), await tx.get(configRef(db))];
+    const live = jSnap.exists() ? jSnap.data() : null;
+    if (!live || live.status === "undone") return;
+    const before = (live.before ?? {}) as NonNullable<RolloverJournal["before"]>;
+    if (cSnap.exists()) {
+      const config = parseSeasonsConfig(cSnap.data());
+      const entry = config.teams[team];
+      if (entry?.rolloverId === rolloverId || entry?.activeUndo === rolloverId) {
+        tx.update(
+          configRef(db),
+          new FieldPath("teams", team),
+          before.configEntry ? before.configEntry : deleteField(),
+          "updatedAt",
+          serverTimestamp()
+        );
+      }
+    }
+    tx.update(jRef, {
+      status: "undone",
+      undoneAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   });
   return (await loadRollover(db, rolloverId)) as RolloverJournal;
 }

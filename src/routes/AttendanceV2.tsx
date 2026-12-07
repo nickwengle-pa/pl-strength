@@ -1653,8 +1653,8 @@ export default function AttendanceV2() {
     if (!seasonsReady || loading) return;
     visibleTeams.forEach((team) => {
       const entry = seasons.teams[team];
-      // Mid-start the sheet is already replaced; wait for the start to finish.
-      const current = entry && !entry.activeRollover ? entry.seasonId : null;
+      // Mid-start or mid-undo the sheet is already replaced; wait for it to finish.
+      const current = entry && !entry.activeRollover && !entry.activeUndo ? entry.seasonId : null;
       const seen = seenSeasonRef.current[team];
       seenSeasonRef.current[team] = current;
       if (seen === undefined || seen === current) return;

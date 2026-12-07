@@ -221,14 +221,15 @@ export default function SignIn() {
     setSubmitting(true);
     setMessage(null);
     try {
-      const { profile } = await signInOrCreateAthleteAccount({
+      const { profile, resolvedTeam: accountTeam } = await signInOrCreateAthleteAccount({
         firstName: safeFirst,
         lastName: safeLast,
         passcodeDigits: digits,
         team,
       });
 
-      const resolvedTeam = (team || profile.team) as Team | "";
+      // Follow any junior-high -> varsity move-up instead of sticking the device on the old team.
+      const resolvedTeam = (accountTeam || profile.team || team) as Team | "";
       setStoredTeamSelection(resolvedTeam ?? "");
       if (profile.teamScopes && profile.teamScopes.length > 0) {
         setStoredTeamScopes(profile.teamScopes);

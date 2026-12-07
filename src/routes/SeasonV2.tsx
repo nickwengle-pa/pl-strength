@@ -262,6 +262,13 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
   const today = useMemo(() => localIsoDate(new Date()), []);
   const midSeason = isMidSeason(definition.sport, today);
   const juniorHigh = definition.level === "juniorHigh";
+  // Freeze the mount-time snapshot of `current` and `canMoveUp` for this wizard
+  // session. Without this, writing the team's new `startedAtMs` during step 1 of
+  // a junior-high rollover flips `varsityReady` from true to false via live
+  // `useSeasons()`, which would re-run the initial load effect mid-rollover and
+  // reset the screen back to "details".
+  const [initialCurrent] = useState(current);
+  const [allowMoveUp] = useState(canMoveUp);
 
   const [step, setStep] = useState<"loading" | "details" | "roster" | "confirm" | "running" | "done">(
     "loading"
@@ -273,12 +280,12 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
 
   const [label, setLabel] = useState(() => suggestSeasonLabel(definition.sport, today));
   const [closingLabel, setClosingLabel] = useState(
-    () => current?.label ?? suggestClosingLabel(definition.sport, today)
+    () => initialCurrent?.label ?? suggestClosingLabel(definition.sport, today)
   );
   const [startDate, setStartDate] = useState(() => {
     const suggested = suggestStartDate(definition.sport, today);
     // A second season has to begin after the first day of the current one.
-    return current && suggested <= current.startDate ? today : suggested;
+    return initialCurrent && suggested <= initialCurrent.startDate ? today : suggested;
   });
   const [gradesAreLastYear, setGradesAreLastYear] = useState(false);
   const [people, setPeople] = useState<ReviewPerson[]>([]);
@@ -305,10 +312,10 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
           rows,
           gradesAreLastYear: lastYear,
           juniorHigh,
-          canMoveUp,
+          canMoveUp: allowMoveUp,
         })
       ),
-    [juniorHigh, canMoveUp]
+    [juniorHigh, allowMoveUp]
   );
 
   useEffect(() => {
@@ -366,12 +373,12 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
     if (!label.trim()) return "Give the new season a name.";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return "Pick the first day of the season.";
     if (startDate > today) return "The first day cannot be in the future.";
-    if (current && startDate <= current.startDate) {
-      return `The first day has to be after ${prettyDate(current.startDate)}, when the ${current.label} season began.`;
+    if (initialCurrent && startDate <= initialCurrent.startDate) {
+      return `The first day has to be after ${prettyDate(initialCurrent.startDate)}, when the ${initialCurrent.label} season began.`;
     }
     if (hasHistory && !closingLabel.trim()) return "Give last season a name.";
     return null;
-  }, [label, startDate, today, current, hasHistory, closingLabel]);
+  }, [label, startDate, today, initialCurrent, hasHistory, closingLabel]);
 
   const draftPlan = useMemo<SeasonPlan>(() => {
     const nowMs = Date.now();
@@ -480,7 +487,7 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
                   onChange={(event) => setStartDate(event.target.value)}
                 />
               </label>
-              {hasHistory && !current && (
+              {hasHistory && !initialCurrent && (
                 <label className="block space-y-1">
                   <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
                     Name for the season being saved
@@ -590,7 +597,7 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
                       <option value="returning">{CHOICE_LABEL.returning}</option>
                       <option value="graduated">{CHOICE_LABEL.graduated}</option>
                       <option value="left">{CHOICE_LABEL.left}</option>
-                      {juniorHigh && canMoveUp && (
+                      {juniorHigh && allowMoveUp && (
                         <option value="moveUp">{CHOICE_LABEL.moveUp}</option>
                       )}
                     </select>
@@ -622,7 +629,7 @@ function StartWizard({ definition, current, canMoveUp, moveUpTarget, adminUid, o
             <ul className="space-y-2">
               {[
                 counts.datesArchived > 0 || counts.rowsBefore > 0
-                  ? `Saves the current attendance sheet (${counts.rowsBefore} athletes, ${counts.datesArchived + counts.datesCarried} lift days) under Past seasons as "${current?.label ?? draftPlan.closingLabel}".`
+                  ? `Saves the current attendance sheet (${counts.rowsBefore} athletes, ${counts.datesArchived + counts.datesCarried} lift days) under Past seasons as "${initialCurrent?.label ?? draftPlan.closingLabel}".`
                   : "There is no earlier attendance to save for this team.",
                 `Starts a fresh sheet with ${counts.rowsKept} athletes${
                   counts.datesCarried > 0
@@ -799,22 +806,26 @@ export default function SeasonV2() {
     }
   };
 
-  const undo = async (team: Team, entry: SeasonEntry) => {
+  const finishUndo = async (team: Team, rolloverId: string, label: string) => {
     const database = fb.db;
     if (!database) return;
     setBusyTeam(team);
     setNotice(null);
     try {
-      await undoSeason(database, entry.rolloverId, getTeamGroupIds(team));
+      await undoSeason(database, rolloverId, getTeamGroupIds(team));
       setNotice({
         team,
-        text: `The ${entry.label} season was undone. The attendance sheet is back as it was, with anything added since.`,
+        text: `The ${label} season was undone. The attendance sheet is back as it was, with anything added since.`,
       });
     } catch (err) {
       setNotice({ team, text: errorText(err), bad: true });
     } finally {
       setBusyTeam(null);
     }
+  };
+
+  const undo = async (team: Team, entry: SeasonEntry) => {
+    await finishUndo(team, entry.rolloverId, entry.label);
   };
 
   const groups = useMemo(() => {
@@ -855,6 +866,7 @@ export default function SeasonV2() {
     return (
       !!varsityEntry &&
       !varsityEntry.activeRollover &&
+      !varsityEntry.activeUndo &&
       varsityEntry.startedAtMs > (mine?.startedAtMs ?? 0)
     );
   };
@@ -910,7 +922,8 @@ export default function SeasonV2() {
               <ul className="divide-y divide-v2-surface-800">
                 {group.map((definition) => {
                   const entry = seasons.teams[definition.id] ?? null;
-                  const unfinished = entry?.activeRollover ?? null;
+                  const unfinishedUndo = entry?.activeUndo ?? null;
+                  const unfinished = !unfinishedUndo ? (entry?.activeRollover ?? null) : null;
                   const busy = busyTeam === definition.id;
                   const startedRecently =
                     !!entry && Date.now() - entry.startedAtMs < 30 * DAY_MS;
@@ -925,7 +938,9 @@ export default function SeasonV2() {
                             {definition.label}
                           </h2>
                           <p className="font-v2-body text-xs text-v2-ink-400">
-                            {unfinished
+                            {unfinishedUndo
+                              ? `Undoing the ${entry!.label} season was not finished.`
+                              : unfinished
                               ? `The ${entry!.label} season was not finished starting.`
                               : entry
                               ? `${entry.label} season, since ${prettyDate(entry.startDate)}`
@@ -935,15 +950,31 @@ export default function SeasonV2() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`rounded-v2-full border px-2.5 py-1 font-v2-heading text-[10px] uppercase tracking-[0.18em] ${
-                              unfinished
+                              unfinished || unfinishedUndo
                                 ? "border-v2-danger-600/60 bg-v2-danger-600/10 text-v2-danger-300"
                                 : entry
                                 ? "border-v2-success-600/60 bg-v2-success-600/10 text-v2-success-300"
                                 : "border-v2-surface-700 bg-v2-surface-950 text-v2-ink-400"
                             }`}
                           >
-                            {unfinished ? "Needs to finish" : entry ? "Started" : "Not started"}
+                            {unfinishedUndo
+                              ? "Needs to finish undoing"
+                              : unfinished
+                              ? "Needs to finish"
+                              : entry
+                              ? "Started"
+                              : "Not started"}
                           </span>
+                          {admin && unfinishedUndo && entry && (
+                            <button
+                              type="button"
+                              className="btn-v2-primary"
+                              disabled={busy}
+                              onClick={() => void finishUndo(definition.id, unfinishedUndo, entry.label)}
+                            >
+                              {busy ? "Working…" : "Finish undoing"}
+                            </button>
+                          )}
                           {admin && unfinished && (
                             <button
                               type="button"
@@ -954,7 +985,7 @@ export default function SeasonV2() {
                               {busy ? "Working…" : "Finish starting"}
                             </button>
                           )}
-                          {admin && !unfinished && (!entry || !startedRecently) && (
+                          {admin && !unfinished && !unfinishedUndo && (!entry || !startedRecently) && (
                             <button
                               type="button"
                               className={entry ? smallButton : "btn-v2-primary"}
@@ -967,7 +998,7 @@ export default function SeasonV2() {
                               {entry ? "Start the next season" : "Start new season"}
                             </button>
                           )}
-                          {admin && entry && (
+                          {admin && entry && !unfinishedUndo && (
                             <button
                               type="button"
                               className={smallButton}
@@ -979,7 +1010,7 @@ export default function SeasonV2() {
                           )}
                         </div>
                       </div>
-                      {admin && blockedByVarsity && !unfinished && (!entry || !startedRecently) && varsity && (
+                      {admin && blockedByVarsity && !unfinished && !unfinishedUndo && (!entry || !startedRecently) && varsity && (
                         <p className="font-v2-body text-xs text-v2-ink-500">
                           Start {varsity.label} first, so athletes moving up have a varsity sheet
                           to go to.

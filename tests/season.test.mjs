@@ -177,11 +177,12 @@ describe("rules: a sheet in a season refuses copies from before it", () => {
     );
   });
 
-  test("only an admin can move the sheet to another season, and never to none", async () => {
+  test("only an admin can move the sheet to another season, and never to none or blank", async () => {
     const stamp = { seasonSetAt: serverTimestamp() };
     await assertFails(newBuildSave(asCoach(), VARSITY, "s3", stamp));
     await assertFails(newBuildSave(asAdmin(), VARSITY, "s3", {}));
     await assertFails(newBuildSave(asAdmin(), VARSITY, null, stamp));
+    await assertFails(newBuildSave(asAdmin(), VARSITY, "", stamp));
     await assertSucceeds(newBuildSave(asAdmin(), VARSITY, "s3", stamp));
   });
 
@@ -224,6 +225,35 @@ describe("rules: season archives and run records", () => {
     await assertSucceeds(getDoc(doc(asAthlete("kid"), "config/seasons")));
     await assertFails(setDoc(doc(asCoach(), "config/seasons"), { teams: {} }));
     await assertFails(setDoc(doc(asAthlete("kid"), "config/seasons"), { teams: {} }));
+  });
+
+  test("athletes cannot set or clear inactiveTeams on their own profile, but coaches can", async () => {
+    await assertFails(
+      setDoc(doc(asAthlete("kid"), "athletes/kid/profile/main"), {
+        firstName: "Kid",
+        inactiveTeams: { [VARSITY]: { reason: "movedUp", to: JH } },
+      })
+    );
+    await seed({
+      "athletes/kid/profile/main": {
+        firstName: "Kid",
+        lastName: "One",
+        team: VARSITY,
+        inactiveTeams: { [VARSITY]: { reason: "graduated" } },
+      },
+    });
+    // Athlete can still save their own normal profile fields.
+    await assertSucceeds(
+      updateDoc(doc(asAthlete("kid"), "athletes/kid/profile/main"), { weight: 185 })
+    );
+    // Athlete cannot remove or alter inactiveTeams to un-hide or move themselves.
+    await assertFails(
+      updateDoc(doc(asAthlete("kid"), "athletes/kid/profile/main"), { inactiveTeams: {} })
+    );
+    // Coaches and admins can update inactiveTeams.
+    await assertSucceeds(
+      updateDoc(doc(asCoach(), "athletes/kid/profile/main"), { inactiveTeams: {} })
+    );
   });
 });
 
@@ -808,7 +838,7 @@ describe("undoing a start", () => {
     });
   });
 
-  test("an interrupted undo can be run again", async () => {
+  test("an interrupted undo stays resumable via activeUndo and blocks new starts until finished", async () => {
     const plan = varsityPlan();
     await season.startSeason(asAdmin(), plan);
     await assert.rejects(
@@ -817,8 +847,21 @@ describe("undoing a start", () => {
       })
     );
     assert.equal((await peek(`seasonRollovers/${plan.rolloverId}`)).status, "undoing");
+    // The Seasons screen finds the unfinished undo through activeUndo.
+    assert.equal((await peek("config/seasons")).teams[VARSITY].activeUndo, plan.rolloverId);
+    // Starting another season is refused while the undo is unfinished.
+    const conflicting = varsityPlan({
+      nowMs: NOW + 60000,
+      label: "2028",
+      startDate: "2027-01-05",
+      today: "2027-01-05",
+    });
+    await assert.rejects(season.startSeason(asAdmin(), conflicting), {
+      code: "season/another-running",
+    });
     const journal = await season.undoSeason(asAdmin(), plan.rolloverId, [VARSITY, JH]);
     assert.equal(journal.status, "undone");
+    assert.equal((await peek("config/seasons")).teams[VARSITY], undefined);
     assert.equal((await peek(sheetPath(VARSITY))).athletes.length, 5);
     assert.deepEqual((await peek("athletes/senior/profile/main")).inactiveTeams, {});
   });

@@ -123,11 +123,10 @@ service cloud.firestore {
 
     match /athletes/{uid}/profile/{doc} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isCoach() || isAdmin());
-      allow create, update: if isSignedIn() && (
-        request.auth.uid == uid ||
-        isCoach() ||
-        isAdmin()
-      );
+      allow create: if isCoach() || isAdmin()
+        || (isSelf(uid) && !("inactiveTeams" in request.resource.data));
+      allow update: if isCoach() || isAdmin()
+        || (isSelf(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["inactiveTeams"]));
       allow delete: if isSignedIn() && (request.auth.uid == uid || isAdmin());
     }
 
@@ -171,16 +170,25 @@ service cloud.firestore {
       return request.resource.data.get("seasonSetAt", null) == request.time;
     }
 
+    function validSeasonId(d) {
+      return sheetSeason(d) is string
+        && sheetSeason(d).size() > 0
+        && sheetSeason(d).size() <= 128;
+    }
+
     match /attendance/{team} {
       allow read: if isCoach() || isAdmin();
       allow create: if (isCoach() && sheetSeason(request.resource.data) == null)
-        || (isAdmin() && (sheetSeason(request.resource.data) == null || seasonSetNow()));
+        || (isAdmin() && (
+          sheetSeason(request.resource.data) == null
+          || (seasonSetNow() && validSeasonId(request.resource.data))
+        ));
       allow update: if (isCoach() || isAdmin()) && (
         (
           sheetSeason(request.resource.data) == sheetSeason(resource.data)
           && (sheetSeason(resource.data) == null || stampedNow())
         )
-        || (isAdmin() && seasonSetNow() && sheetSeason(request.resource.data) != null)
+        || (isAdmin() && seasonSetNow() && validSeasonId(request.resource.data))
       );
       allow delete: if isAdmin();
     }
