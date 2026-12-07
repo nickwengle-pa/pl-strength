@@ -107,6 +107,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Server-only configuration (e.g. salted hashes of coach/admin passcodes
+    // updated from the Admin screen). Never readable or writable by browsers.
+    match /serverConfig/{docId} {
+      allow read, write: if false;
+    }
+
     match /athleteCodes/{code} {
       allow read: if isSignedIn();
       allow create, update: if isSignedIn()

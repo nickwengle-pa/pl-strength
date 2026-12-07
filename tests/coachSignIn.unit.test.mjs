@@ -7,10 +7,16 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const {
+  ADMIN_SESSION_CLAIM,
   ATTEMPT_WINDOW_MS,
   MAX_FAILED_ATTEMPTS,
+  PASSCODES_DOC_ID,
+  SERVER_CONFIG_COLLECTION,
+  STAFF_SESSION_CLAIM,
+  STAFF_SESSION_VERSION,
   clientAddressFromRequest,
   createCoachSignIn,
+  createManageStaffCodes,
   isUsableCode,
   rateLimitBucket,
 } = require("../firebase-functions/coachSignIn.js");
@@ -20,15 +26,21 @@ const makeWorld = ({ users = {}, tokenError = null, rolesWriteError = null } = {
   const calls = [];
   const docs = new Map();
   const byEmail = new Map(Object.entries(users));
+  const byUid = new Map(Object.values(users).map((user) => [user.uid, user]));
   const notFound = () => Object.assign(new Error("no user"), { code: "auth/user-not-found" });
   const auth = {
+    getUser: async (uid) => {
+      if (!byUid.has(uid)) throw notFound();
+      return byUid.get(uid);
+    },
     getUserByEmail: async (email) => {
       if (!byEmail.has(email)) throw notFound();
       return byEmail.get(email);
     },
-    createUser: async ({ email }) => {
-      const user = { uid: `uid-${byEmail.size + 1}`, email };
+    createUser: async ({ email, displayName }) => {
+      const user = { uid: `uid-${byEmail.size + 1}`, email, displayName };
       byEmail.set(email, user);
+      byUid.set(user.uid, user);
       calls.push("createUser");
       return user;
     },
@@ -69,7 +81,16 @@ const makeWorld = ({ users = {}, tokenError = null, rolesWriteError = null } = {
       now: () => clock.now,
       warn: (message) => warnings.push(message),
     });
-  return { calls, clock, db, docs, make, warnings };
+  const makeManage = (codes) =>
+    createManageStaffCodes({
+      auth,
+      db,
+      FieldValue: { serverTimestamp: () => "ts", delete: () => "del" },
+      getCodes: () => codes,
+      now: () => clock.now,
+      warn: (message) => warnings.push(message),
+    });
+  return { calls, clock, db, docs, make, makeManage, warnings };
 };
 
 const GOOD = { coach: "RIGHTCODE7", admin: "ADMINCODE42" };
@@ -283,5 +304,140 @@ describe("reading the caller's address", () => {
     // The sign-in box takes 32 characters; a longer code could never be typed.
     assert.equal(isUsableCode("A1".repeat(16)), true);
     assert.equal(isUsableCode("A1".repeat(16) + "B"), false);
+  });
+});
+
+describe("manageStaffCodes (admin in-app code rotation)", () => {
+  const adminSession = (uid = "admin-1", overrides = {}) => ({
+    uid,
+    token: {
+      firebase: { sign_in_provider: "custom" },
+      [STAFF_SESSION_CLAIM]: STAFF_SESSION_VERSION,
+      coach: true,
+      admin: true,
+      [ADMIN_SESSION_CLAIM]: true,
+      ...overrides,
+    },
+  });
+
+  const makeAdminWorld = (extraUsers = {}) =>
+    makeWorld({
+      users: {
+        "coach-headcoach@pl.strength": {
+          uid: "admin-1",
+          email: "coach-headcoach@pl.strength",
+          displayName: "Head Coach",
+          customClaims: { coach: true, admin: true },
+        },
+        ...extraUsers,
+      },
+    });
+
+  test("rejects signed-out, athlete, coach-only, non-adminSession, and downgraded callers", async () => {
+    const world = makeAdminWorld({
+      "coach-downgraded@pl.strength": {
+        uid: "downgraded",
+        email: "coach-downgraded@pl.strength",
+        customClaims: { coach: true, admin: false },
+      },
+    });
+    const manage = world.makeManage(GOOD);
+
+    await assert.rejects(manage({ action: "status" }, {}), coded("permission-denied"));
+    await assert.rejects(
+      manage({ action: "status" }, { auth: adminSession("admin-1", { firebase: { sign_in_provider: "password" } }) }),
+      coded("permission-denied")
+    );
+    await assert.rejects(
+      manage({ action: "status" }, { auth: adminSession("admin-1", { [ADMIN_SESSION_CLAIM]: false }) }),
+      coded("permission-denied")
+    );
+    await assert.rejects(
+      manage({ action: "status" }, { auth: adminSession("admin-1", { admin: false }) }),
+      coded("permission-denied")
+    );
+    await assert.rejects(
+      manage({ action: "status" }, { auth: adminSession("downgraded") }),
+      coded("permission-denied")
+    );
+  });
+
+  test("admin updates coach and admin codes as salted hashes, and coachSignIn enforces them immediately", async () => {
+    const world = makeAdminWorld();
+    const signIn = world.make(GOOD);
+    const manage = world.makeManage(GOOD);
+
+    const before = await manage({ action: "status" }, { auth: adminSession() });
+    assert.equal(before.status.coach.source, "secret");
+    assert.equal(before.status.admin.source, "secret");
+
+    // Update coach code only; admin secret must continue working and old coach secret must stop.
+    const step1 = await manage(
+      { action: "update", coachCode: "dragons27" },
+      { auth: adminSession() }
+    );
+    assert.deepEqual(step1.updated, { coach: true, admin: false });
+    assert.equal(step1.status.coach.source, "custom");
+    assert.equal(step1.status.coach.updatedByName, "Head Coach");
+    assert.equal(step1.status.admin.source, "secret");
+
+    // Stored doc never holds plaintext codes.
+    const stored = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
+    assert.ok(stored?.coach?.salt && stored?.coach?.hash);
+    assert.equal(JSON.stringify(stored).includes("DRAGONS27"), false);
+
+    await assert.rejects(signIn(pat("RIGHTCODE7"), { ip: "1.2.3.4" }), coded("permission-denied"));
+    const coachRes = await signIn(pat("DRAGONS27"), { ip: "1.2.3.4" });
+    assert.deepEqual(coachRes.roles, ["coach"]);
+    const adminStillWorks = await signIn(pat("ADMINCODE42"), { ip: "1.2.3.4" });
+    assert.deepEqual(adminStillWorks.roles, ["admin", "coach"]);
+
+    // Update admin code only; coach override stays intact and old admin secret stops working.
+    const step2 = await manage(
+      { action: "update", adminCode: "BossKey99" },
+      { auth: adminSession() }
+    );
+    assert.deepEqual(step2.updated, { coach: false, admin: true });
+    assert.equal(step2.status.coach.source, "custom");
+    assert.equal(step2.status.admin.source, "custom");
+
+    await assert.rejects(signIn(pat("ADMINCODE42"), { ip: "1.2.3.4" }), coded("permission-denied"));
+    assert.deepEqual((await signIn(pat("dragons27"), { ip: "1.2.3.4" })).roles, ["coach"]);
+    assert.deepEqual((await signIn(pat("bosskey99"), { ip: "1.2.3.4" })).roles, ["admin", "coach"]);
+  });
+
+  test("rejects weak codes and coach/admin collisions against both new and existing codes", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD);
+
+    await assert.rejects(manage({ action: "update" }, { auth: adminSession() }), coded("invalid-argument"));
+    await assert.rejects(
+      manage({ action: "update", coachCode: "SHORT" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
+    await assert.rejects(
+      manage({ action: "update", coachCode: "COACH123" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
+    await assert.rejects(
+      manage({ action: "update", coachCode: "NEWCODE9", adminCode: "newcode9" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
+    // Colliding with current Secret Manager admin code
+    await assert.rejects(
+      manage({ action: "update", coachCode: "ADMINCODE42" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
+    // Colliding with current Secret Manager coach code
+    await assert.rejects(
+      manage({ action: "update", adminCode: "RIGHTCODE7" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
+    // Colliding with a previously rotated custom hash
+    await manage({ action: "update", coachCode: "NEWCOACH27" }, { auth: adminSession() });
+    await assert.rejects(
+      manage({ action: "update", adminCode: "newcoach27" }, { auth: adminSession() }),
+      coded("invalid-argument")
+    );
   });
 });

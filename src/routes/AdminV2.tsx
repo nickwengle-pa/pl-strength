@@ -9,10 +9,41 @@ import {
   getAccessHistory,
   clearAccessHistory,
   formatTeamLabel,
+  getStaffCodesStatus,
+  updateStaffCodes,
   type AccessHistory,
+  type StaffCodeSlotStatus,
+  type StaffCodesStatus,
 } from "../lib/db";
 import { useAuth } from "../lib/auth";
 import { ConfirmModal } from "../components/ConfirmModal";
+
+const validateStaffCodeDraft = (label: string, value: string): string | null => {
+  const code = value.trim().toUpperCase();
+  if (code.length < 6) return `${label} must be at least 6 characters.`;
+  if (code.length > 32) return `${label} must be 32 characters or fewer.`;
+  if (!/[A-Z]/.test(code) || !/[0-9]/.test(code)) {
+    return `${label} must include both letters and numbers.`;
+  }
+  if (/^(.)\1*$/.test(code)) {
+    return `${label} cannot be one repeated character.`;
+  }
+  return null;
+};
+
+const formatCodeStatusLine = (slot: StaffCodeSlotStatus): string => {
+  if (slot.source === "custom" && slot.updatedAtMs) {
+    const date = new Date(slot.updatedAtMs).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    return slot.updatedByName
+      ? `Updated ${date} by ${slot.updatedByName}`
+      : `Updated ${date}`;
+  }
+  return slot.configured ? "Using initial server code" : "Not configured yet";
+};
 
 export default function AdminV2() {
   const configured = hasFirebase();
@@ -25,6 +56,16 @@ export default function AdminV2() {
   const [admin, setAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [accessHistory, setAccessHistory] = useState<AccessHistory[]>([]);
+  const [codesStatus, setCodesStatus] = useState<StaffCodesStatus | null>(null);
+  const [codesStatusLoading, setCodesStatusLoading] = useState(false);
+  const [coachCodeDraft, setCoachCodeDraft] = useState("");
+  const [coachCodeConfirm, setCoachCodeConfirm] = useState("");
+  const [adminCodeDraft, setAdminCodeDraft] = useState("");
+  const [adminCodeConfirm, setAdminCodeConfirm] = useState("");
+  const [showCodes, setShowCodes] = useState(false);
+  const [savingCodes, setSavingCodes] = useState(false);
+  const [codesConfirmOpen, setCodesConfirmOpen] = useState(false);
+  const [codesNotice, setCodesNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -95,6 +136,102 @@ export default function AdminV2() {
     };
   }, [user]);
 
+  useEffect(() => {
+    let active = true;
+    if (!user || !admin) {
+      setCodesStatus(null);
+      setCodesStatusLoading(false);
+      return;
+    }
+    setCodesStatusLoading(true);
+    getStaffCodesStatus()
+      .then((status) => {
+        if (active) setCodesStatus(status);
+      })
+      .catch(() => {
+        if (active) setCodesStatus(null);
+      })
+      .finally(() => {
+        if (active) setCodesStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, admin]);
+
+  const trimmedCoachCode = coachCodeDraft.trim();
+  const trimmedAdminCode = adminCodeDraft.trim();
+
+  const codesDraftError = (() => {
+    if (!trimmedCoachCode && !trimmedAdminCode) return null;
+    if (trimmedCoachCode) {
+      const err = validateStaffCodeDraft("Coach code", trimmedCoachCode);
+      if (err) return err;
+      if (trimmedCoachCode.toUpperCase() !== coachCodeConfirm.trim().toUpperCase()) {
+        return "Coach code confirmation does not match.";
+      }
+    }
+    if (trimmedAdminCode) {
+      const err = validateStaffCodeDraft("Admin code", trimmedAdminCode);
+      if (err) return err;
+      if (trimmedAdminCode.toUpperCase() !== adminCodeConfirm.trim().toUpperCase()) {
+        return "Admin code confirmation does not match.";
+      }
+    }
+    if (
+      trimmedCoachCode &&
+      trimmedAdminCode &&
+      trimmedCoachCode.toUpperCase() === trimmedAdminCode.toUpperCase()
+    ) {
+      return "Coach code and admin code must be different.";
+    }
+    return null;
+  })();
+
+  const canSaveCodes =
+    !savingCodes && Boolean(trimmedCoachCode || trimmedAdminCode) && !codesDraftError;
+
+  const codesChangeSummary =
+    trimmedCoachCode && trimmedAdminCode
+      ? "both the Coach code and the Admin code"
+      : trimmedCoachCode
+      ? "the Coach code"
+      : "the Admin code";
+
+  const handleSaveCodes = async () => {
+    if (!canSaveCodes) return;
+    setSavingCodes(true);
+    setCodesNotice(null);
+    try {
+      const result = await updateStaffCodes({
+        coachCode: trimmedCoachCode || undefined,
+        adminCode: trimmedAdminCode || undefined,
+      });
+      setCodesStatus(result.status);
+      setCoachCodeDraft("");
+      setCoachCodeConfirm("");
+      setAdminCodeDraft("");
+      setAdminCodeConfirm("");
+      const what =
+        result.updated.coach && result.updated.admin
+          ? "Coach and Admin codes updated."
+          : result.updated.coach
+          ? "Coach code updated."
+          : "Admin code updated.";
+      setCodesNotice({
+        kind: "success",
+        text: `${what} New sign-ins will require the updated code right away.`,
+      });
+    } catch (err: any) {
+      setCodesNotice({
+        kind: "error",
+        text: err?.message ?? "Could not update sign-in codes. Try again.",
+      });
+    } finally {
+      setSavingCodes(false);
+    }
+  };
+
   const SectionCard: React.FC<{
     eyebrow: string;
     title?: string;
@@ -138,6 +275,15 @@ export default function AdminV2() {
         }}
         onCancel={() => setClearHistoryConfirm(false)}
         variant="danger"
+      />
+      <ConfirmModal
+        isOpen={codesConfirmOpen}
+        title="Update Sign-In Codes?"
+        message={`Save ${codesChangeSummary}? New coach/admin sign-ins will require the new code immediately. Anyone already signed in stays signed in.`}
+        confirmLabel="Update Codes"
+        onConfirm={() => void handleSaveCodes()}
+        onCancel={() => setCodesConfirmOpen(false)}
+        variant="warning"
       />
 
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
@@ -274,6 +420,176 @@ export default function AdminV2() {
         </SectionCard>
 
         {admin && (
+          <SectionCard
+            eyebrow="Security"
+            title="Coach & Admin Sign-In Codes"
+            action={
+              <button
+                type="button"
+                onClick={() => setShowCodes((value) => !value)}
+                className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 px-3 py-1.5 font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-200 transition duration-v2-quick hover:bg-v2-surface-800"
+              >
+                {showCodes ? "Hide Codes" : "Show Codes"}
+              </button>
+            }
+          >
+            <div className="space-y-5">
+              <p className="text-xs text-v2-ink-400">
+                Change the shared Coach code, Admin code, or both from any admin login. Leave a
+                field blank to keep its current code. Codes are not case sensitive, must be 6–32
+                characters with both letters and numbers, and cannot match each other.
+              </p>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-3.5 py-2.5">
+                  <div className="font-v2-heading text-[10px] uppercase tracking-[0.2em] text-v2-ink-500">
+                    Coach Code
+                  </div>
+                  <div className="mt-1 text-xs text-v2-ink-200">
+                    {codesStatusLoading
+                      ? "Checking status…"
+                      : codesStatus
+                      ? formatCodeStatusLine(codesStatus.coach)
+                      : "Server-managed"}
+                  </div>
+                </div>
+                <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-3.5 py-2.5">
+                  <div className="font-v2-heading text-[10px] uppercase tracking-[0.2em] text-v2-ink-500">
+                    Admin Code
+                  </div>
+                  <div className="mt-1 text-xs text-v2-ink-200">
+                    {codesStatusLoading
+                      ? "Checking status…"
+                      : codesStatus
+                      ? formatCodeStatusLine(codesStatus.admin)
+                      : "Server-managed"}
+                  </div>
+                </div>
+              </div>
+
+              <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canSaveCodes) setCodesConfirmOpen(true);
+                }}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1">
+                    <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
+                      New Coach Code
+                    </span>
+                    <input
+                      type={showCodes ? "text" : "password"}
+                      value={coachCodeDraft}
+                      onChange={(e) => {
+                        setCoachCodeDraft(e.target.value);
+                        setCodesNotice(null);
+                      }}
+                      placeholder="Leave blank to keep current"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      disabled={savingCodes}
+                      className="field-v2"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
+                      Confirm Coach Code
+                    </span>
+                    <input
+                      type={showCodes ? "text" : "password"}
+                      value={coachCodeConfirm}
+                      onChange={(e) => {
+                        setCoachCodeConfirm(e.target.value);
+                        setCodesNotice(null);
+                      }}
+                      placeholder="Retype new coach code"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      disabled={savingCodes || !trimmedCoachCode}
+                      className="field-v2 disabled:opacity-50"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1">
+                    <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
+                      New Admin Code
+                    </span>
+                    <input
+                      type={showCodes ? "text" : "password"}
+                      value={adminCodeDraft}
+                      onChange={(e) => {
+                        setAdminCodeDraft(e.target.value);
+                        setCodesNotice(null);
+                      }}
+                      placeholder="Leave blank to keep current"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      disabled={savingCodes}
+                      className="field-v2"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-400">
+                      Confirm Admin Code
+                    </span>
+                    <input
+                      type={showCodes ? "text" : "password"}
+                      value={adminCodeConfirm}
+                      onChange={(e) => {
+                        setAdminCodeConfirm(e.target.value);
+                        setCodesNotice(null);
+                      }}
+                      placeholder="Retype new admin code"
+                      maxLength={32}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      disabled={savingCodes || !trimmedAdminCode}
+                      className="field-v2 disabled:opacity-50"
+                    />
+                  </label>
+                </div>
+
+                {codesDraftError && (
+                  <p className="text-xs text-v2-warn-300">{codesDraftError}</p>
+                )}
+
+                {codesNotice && (
+                  <div
+                    className={`rounded-v2-sm border px-3.5 py-2.5 text-xs ${
+                      codesNotice.kind === "success"
+                        ? "border-v2-success-600/60 bg-v2-success-600/10 text-v2-success-300"
+                        : "border-v2-danger-600/60 bg-v2-danger-600/10 text-v2-danger-300"
+                    }`}
+                  >
+                    {codesNotice.text}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-xs text-v2-ink-500">
+                    Codes are stored hashed on the server — existing codes are never displayed.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={!canSaveCodes}
+                    className="btn-v2-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {savingCodes ? "Updating…" : "Save New Codes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </SectionCard>
+        )}
+
+        {admin && (
           <SectionCard eyebrow="Seasons" title="Start a New Season">
             <p>
               Save last season's attendance, start a fresh sheet and hide athletes who graduated
@@ -298,13 +614,8 @@ export default function AdminV2() {
               </span>
             </div>
             <p className="mt-3 font-v2-body text-sm text-v2-ink-300">
-              You have admin rights. If you need to elevate another adult to admin, add their
-              UID to Firestore at{" "}
-              <code className="font-v2-mono text-v2-ink-50">{"roles/{uid}"}</code> with{" "}
-              <code className="font-v2-mono text-v2-ink-50">
-                {"{ roles: [\"admin\",\"coach\"] }"}
-              </code>
-              .
+              You have admin rights. To give another adult admin access, share the Admin sign-in
+              code and have them sign in on the Coach tab — or update the codes above any time.
             </p>
           </div>
         ) : coach ? (

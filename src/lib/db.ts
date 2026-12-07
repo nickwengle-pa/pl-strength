@@ -4944,6 +4944,71 @@ export async function signInCoachWithCode(options: {
   };
 }
 
+export type StaffCodeSlotStatus = {
+  source: "custom" | "secret";
+  configured: boolean;
+  updatedAtMs: number | null;
+  updatedByName: string | null;
+};
+
+export type StaffCodesStatus = {
+  coach: StaffCodeSlotStatus;
+  admin: StaffCodeSlotStatus;
+};
+
+const callManageStaffCodes = async <TResponse>(payload: Record<string, unknown>): Promise<TResponse> => {
+  const handles = resolveHandles();
+  const app = handles?.app;
+  if (!app) {
+    throw new Error("Firebase Is Not Available Right Now.");
+  }
+  try {
+    const call = httpsCallable<Record<string, unknown>, TResponse>(
+      getFunctions(app),
+      "manageStaffCodes"
+    );
+    return (await call(payload)).data;
+  } catch (err: any) {
+    const code = typeof err?.code === "string" ? err.code : "functions/unknown";
+    const serverWorded =
+      code === "functions/permission-denied" ||
+      code === "functions/invalid-argument" ||
+      code === "functions/failed-precondition";
+    if (serverWorded && err?.message) {
+      throw new Error(err.message);
+    }
+    if (
+      code === "functions/internal" &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine === false
+    ) {
+      throw new Error(COACH_SIGN_IN_OFFLINE);
+    }
+    throw new Error(
+      COACH_SIGN_IN_MESSAGES[code] || "Could Not Reach Sign-In Code Settings. Try Again In A Moment."
+    );
+  }
+};
+
+export async function getStaffCodesStatus(): Promise<StaffCodesStatus> {
+  const data = await callManageStaffCodes<{ status: StaffCodesStatus }>({ action: "status" });
+  return data.status;
+}
+
+export async function updateStaffCodes(options: {
+  coachCode?: string;
+  adminCode?: string;
+}): Promise<{ updated: { coach: boolean; admin: boolean }; status: StaffCodesStatus }> {
+  return callManageStaffCodes<{
+    updated: { coach: boolean; admin: boolean };
+    status: StaffCodesStatus;
+  }>({
+    action: "update",
+    ...(options.coachCode ? { coachCode: options.coachCode } : {}),
+    ...(options.adminCode ? { adminCode: options.adminCode } : {}),
+  });
+}
+
 
 export type Lift = "bench" | "squat" | "deadlift";
 type Week = 1 | 2 | 3;

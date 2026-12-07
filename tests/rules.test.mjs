@@ -244,4 +244,11 @@ describe("what still has to work", () => {
   test("nobody can read the wrong-code counters", async () => {
     await assertFails(getDoc(doc(asAdmin(), "coachSignInAttempts/x")));
   });
+
+  test("nobody can read or write serverConfig passcodes from a browser", async () => {
+    await assertFails(getDoc(doc(asAdmin(), "serverConfig/passcodes")));
+    await assertFails(setDoc(doc(asAdmin(), "serverConfig/passcodes"), { coach: {} }));
+    await assertFails(getDoc(doc(asCoach(), "serverConfig/passcodes")));
+    await assertFails(getDoc(doc(as("kid"), "serverConfig/passcodes")));
+  });
 });

@@ -10,6 +10,7 @@ const {
   CoachSignInError,
   clientAddressFromRequest,
   createCoachSignIn,
+  createManageStaffCodes,
 } = require("./coachSignIn");
 
 // Initialize the Admin SDK once per process.
@@ -524,6 +525,17 @@ const runCoachSignIn = createCoachSignIn({
   warn: (message, details) => functions.logger.warn(message, details || {}),
 });
 
+const runManageStaffCodes = createManageStaffCodes({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getCodes: () => ({
+    coach: COACH_PASSCODE.value(),
+    admin: ADMIN_COACH_PASSCODE.value(),
+  }),
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
 exports.coachSignIn = onCall(
   {
     secrets: [COACH_PASSCODE, ADMIN_COACH_PASSCODE],
@@ -552,6 +564,29 @@ exports.coachSignIn = onCall(
         errorDetail: err?.message ?? String(err),
       });
       throw new HttpsError("internal", "We Could Not Sign You In. Try Again In A Moment.");
+    }
+  }
+);
+
+exports.manageStaffCodes = onCall(
+  {
+    secrets: [COACH_PASSCODE, ADMIN_COACH_PASSCODE],
+    maxInstances: 5,
+  },
+  async (request) => {
+    try {
+      return await runManageStaffCodes(request.data, {
+        auth: request.auth,
+      });
+    } catch (err) {
+      if (err instanceof CoachSignInError) {
+        throw new HttpsError(err.code, err.message);
+      }
+      functions.logger.error("manageStaffCodes failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "Could Not Update Sign-In Codes. Try Again In A Moment.");
     }
   }
 );

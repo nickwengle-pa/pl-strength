@@ -28,6 +28,8 @@ const net = require("node:net");
 
 const COACH_EMAIL_DOMAIN = "pl.strength";
 const ATTEMPTS_COLLECTION = "coachSignInAttempts";
+const SERVER_CONFIG_COLLECTION = "serverConfig";
+const PASSCODES_DOC_ID = "passcodes";
 const MAX_FAILED_ATTEMPTS = 10;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_NAME_LENGTH = 60;
@@ -123,6 +125,111 @@ const digest = (value) => crypto.createHash("sha256").update(value).digest();
 const codesMatch = (entered, expected) => {
   if (!entered || !expected) return false;
   return crypto.timingSafeEqual(digest(entered), digest(expected));
+};
+
+const SCRYPT_KEYLEN = 32;
+const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1 };
+
+/** Salted scrypt hash for storing admin-updated passcodes in server-only Firestore. */
+const hashCode = (normalizedCode) => {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto
+    .scryptSync(normalizedCode, salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS)
+    .toString("hex");
+  return { salt, hash };
+};
+
+const isValidStoredHash = (entry) =>
+  Boolean(
+    entry &&
+      typeof entry === "object" &&
+      typeof entry.salt === "string" &&
+      entry.salt.length >= 16 &&
+      typeof entry.hash === "string" &&
+      /^[0-9a-f]{64}$/i.test(entry.hash)
+  );
+
+/** Constant-time verification against a stored salted scrypt hash. */
+const verifyHashedCode = (entered, entry) => {
+  if (!entered || !isValidStoredHash(entry)) return false;
+  const derived = crypto.scryptSync(entered, entry.salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+  const expected = Buffer.from(entry.hash, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+};
+
+const toMillis = (value) => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof value.toMillis === "function") return value.toMillis();
+  if (value && typeof value.seconds === "number") return value.seconds * 1000;
+  return null;
+};
+
+const buildPasscodeMatchers = (override, secretCodesRaw, warn) => {
+  const secretCodes = secretCodesRaw || {};
+  const secretCoach = normalizeCode(secretCodes.coach);
+  const secretAdmin = normalizeCode(secretCodes.admin);
+
+  const coachOverride = isValidStoredHash(override?.coach) ? override.coach : null;
+  const adminOverride = isValidStoredHash(override?.admin) ? override.admin : null;
+
+  const coachReady = Boolean(coachOverride) || isUsableCode(secretCoach);
+  const coachMatches = (entered) =>
+    coachOverride ? verifyHashedCode(entered, coachOverride) : codesMatch(entered, secretCoach);
+
+  let adminEnabled = false;
+  let adminMatches = () => false;
+  if (adminOverride) {
+    adminEnabled = true;
+    adminMatches = (entered) => verifyHashedCode(entered, adminOverride);
+  } else if (isUsableCode(secretAdmin)) {
+    // Reject a secret admin code that duplicates the active coach code.
+    const duplicatesCoach = coachReady && coachMatches(secretAdmin);
+    if (duplicatesCoach) {
+      warn(
+        "coachSignIn: ADMIN_COACH_PASSCODE is ignored because it is too short, too easy " +
+          "to guess, or the same as COACH_PASSCODE. Nobody can sign in as admin until it is changed."
+      );
+    } else {
+      adminEnabled = true;
+      adminMatches = (entered) => codesMatch(entered, secretAdmin);
+    }
+  } else if (secretAdmin) {
+    warn(
+      "coachSignIn: ADMIN_COACH_PASSCODE is ignored because it is too short, too easy " +
+        "to guess, or the same as COACH_PASSCODE. Nobody can sign in as admin until it is changed."
+    );
+  }
+
+  const dummy = randomPassword();
+  return {
+    override,
+    coachReady,
+    coachMatches,
+    adminEnabled,
+    adminMatches: adminEnabled ? adminMatches : (entered) => codesMatch(entered, dummy),
+    coachSource: coachOverride ? "custom" : "secret",
+    adminSource: adminOverride ? "custom" : "secret",
+  };
+};
+
+/**
+ * Resolve active coach & admin matchers: server-only Firestore overrides
+ * (`serverConfig/passcodes`) take precedence per role over Secret Manager.
+ */
+const loadPasscodeConfig = async (db, getCodes, warn) => {
+  let override = null;
+  try {
+    const snap = await db.collection(SERVER_CONFIG_COLLECTION).doc(PASSCODES_DOC_ID).get();
+    if (snap.exists) {
+      override = snap.data() || null;
+    }
+  } catch (err) {
+    warn("coachSignIn could not read serverConfig/passcodes; falling back to secrets", {
+      errorDetail: err?.message ?? String(err),
+    });
+  }
+  return buildPasscodeMatchers(override, getCodes(), warn);
 };
 
 /**
@@ -294,10 +401,8 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
       throw new CoachSignInError("invalid-argument", "Enter The Coach Passcode.");
     }
 
-    const codes = getCodes();
-    const coachCode = normalizeCode(codes?.coach);
-    const configuredAdminCode = normalizeCode(codes?.admin);
-    if (!isUsableCode(coachCode)) {
+    const active = await loadPasscodeConfig(db, getCodes, warn);
+    if (!active.coachReady) {
       warn(
         "coachSignIn refused: COACH_PASSCODE is missing, shorter than " +
           `${MIN_CODE_LENGTH} characters, or too easy to guess. Set a new one.`
@@ -307,18 +412,6 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
         "Coach Sign-In Is Not Set Up Yet. Ask Your Admin."
       );
     }
-    // An admin code that is weak, or the same as the coach code, grants
-    // nothing: otherwise every coach would quietly become an admin.
-    const adminEnabled =
-      isUsableCode(configuredAdminCode) && !codesMatch(configuredAdminCode, coachCode);
-    if (!adminEnabled && configuredAdminCode) {
-      warn(
-        "coachSignIn: ADMIN_COACH_PASSCODE is ignored because it is too short, too easy " +
-          "to guess, or the same as COACH_PASSCODE. Nobody can sign in as admin until it is changed."
-      );
-    }
-    // Compare against something either way so timing looks the same.
-    const adminCode = adminEnabled ? configuredAdminCode : randomPassword();
 
     const window = await reserveAttempt(ip);
     if (window === null) {
@@ -329,8 +422,8 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
     }
 
     // Evaluate both so timing does not reveal which code was close.
-    const isCoachCode = codesMatch(entered, coachCode);
-    const isAdminCode = codesMatch(entered, adminCode) && adminEnabled;
+    const isCoachCode = active.coachMatches(entered);
+    const isAdminCode = active.adminMatches(entered) && active.adminEnabled && !isCoachCode;
     if (!isCoachCode && !isAdminCode) {
       // The reserved attempt stays counted.
       throw new CoachSignInError(
@@ -433,11 +526,193 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
   };
 }
 
+const formatPasscodeStatus = (override, fallback) => ({
+  coach: {
+    source: isValidStoredHash(override?.coach) ? "custom" : "secret",
+    configured: isValidStoredHash(override?.coach) || isUsableCode(normalizeCode(fallback?.coach)),
+    updatedAtMs: toMillis(override?.coachUpdatedAt),
+    updatedByName:
+      typeof override?.coachUpdatedByName === "string" && override.coachUpdatedByName
+        ? override.coachUpdatedByName
+        : null,
+  },
+  admin: {
+    source: isValidStoredHash(override?.admin) ? "custom" : "secret",
+    configured: isValidStoredHash(override?.admin) || isUsableCode(normalizeCode(fallback?.admin)),
+    updatedAtMs: toMillis(override?.adminUpdatedAt),
+    updatedByName:
+      typeof override?.adminUpdatedByName === "string" && override.adminUpdatedByName
+        ? override.adminUpdatedByName
+        : null,
+  },
+});
+
+const explainUnusableCode = (label, raw) => {
+  const code = normalizeCode(raw);
+  if (code.length < MIN_CODE_LENGTH) {
+    return `${label} Must Be At Least ${MIN_CODE_LENGTH} Characters.`;
+  }
+  if (code.length > MAX_TYPABLE_CODE_LENGTH) {
+    return `${label} Must Be ${MAX_TYPABLE_CODE_LENGTH} Characters Or Fewer.`;
+  }
+  if (!/[A-Z]/.test(code) || !/[0-9]/.test(code)) {
+    return `${label} Must Include Both Letters And Numbers.`;
+  }
+  if (/^(.)\1*$/.test(code) || GUESSABLE_CODES.has(code)) {
+    return `${label} Is Too Easy To Guess. Pick Something Less Common.`;
+  }
+  return `${label} Is Not Valid.`;
+};
+
+/**
+ * Admin-only handler to inspect status of or rotate the shared coach/admin
+ * sign-in codes from the in-app Team Admin screen.
+ *
+ * Mirrors firestore.rules `isAdmin()` AND checks live Auth custom claims so a
+ * downgraded account is rejected immediately without waiting for token expiry.
+ */
+function createManageStaffCodes({ auth, db, FieldValue, getCodes, now = Date.now, warn = () => {} }) {
+  const assertVerifiedAdmin = async (authContext) => {
+    const uid = authContext?.uid;
+    const token = authContext?.token;
+    const isAdminSession =
+      typeof uid === "string" &&
+      uid.length > 0 &&
+      token?.firebase?.sign_in_provider === "custom" &&
+      token?.[STAFF_SESSION_CLAIM] === STAFF_SESSION_VERSION &&
+      token?.coach === true &&
+      token?.admin === true &&
+      token?.[ADMIN_SESSION_CLAIM] === true;
+    if (!isAdminSession) {
+      throw new CoachSignInError(
+        "permission-denied",
+        "Admin Access Is Required To Manage Sign-In Codes."
+      );
+    }
+
+    let userRecord;
+    try {
+      userRecord = await auth.getUser(uid);
+    } catch (err) {
+      throw new CoachSignInError(
+        "permission-denied",
+        "Admin Access Is Required To Manage Sign-In Codes."
+      );
+    }
+    const claims = userRecord?.customClaims || {};
+    if (claims.coach !== true || claims.admin !== true) {
+      throw new CoachSignInError(
+        "permission-denied",
+        "Your Account No Longer Has Admin Access. Sign In Again With The Admin Code."
+      );
+    }
+    return {
+      uid,
+      displayName: sanitizeName(userRecord.displayName) || userRecord.email || uid,
+    };
+  };
+
+  return async function manageStaffCodes(data, context = {}) {
+    const admin = await assertVerifiedAdmin(context.auth);
+    const action = typeof data?.action === "string" ? data.action.trim().toLowerCase() : "status";
+    const docRef = db.collection(SERVER_CONFIG_COLLECTION).doc(PASSCODES_DOC_ID);
+
+    if (action === "status") {
+      const snap = await docRef.get();
+      const override = snap.exists ? snap.data() || {} : {};
+      return { status: formatPasscodeStatus(override, getCodes()) };
+    }
+
+    if (action !== "update") {
+      throw new CoachSignInError("invalid-argument", "Unknown Action.");
+    }
+
+    const rawCoach = typeof data?.coachCode === "string" ? data.coachCode.trim() : "";
+    const rawAdmin = typeof data?.adminCode === "string" ? data.adminCode.trim() : "";
+    if (!rawCoach && !rawAdmin) {
+      throw new CoachSignInError(
+        "invalid-argument",
+        "Enter A New Coach Code, A New Admin Code, Or Both."
+      );
+    }
+
+    const nextCoach = rawCoach ? normalizeCode(rawCoach) : "";
+    const nextAdmin = rawAdmin ? normalizeCode(rawAdmin) : "";
+
+    if (nextCoach && !isUsableCode(nextCoach)) {
+      throw new CoachSignInError("invalid-argument", explainUnusableCode("Coach Code", rawCoach));
+    }
+    if (nextAdmin && !isUsableCode(nextAdmin)) {
+      throw new CoachSignInError("invalid-argument", explainUnusableCode("Admin Code", rawAdmin));
+    }
+    if (nextCoach && nextAdmin && codesMatch(nextCoach, nextAdmin)) {
+      throw new CoachSignInError(
+        "invalid-argument",
+        "Coach Code And Admin Code Must Be Different."
+      );
+    }
+
+    const nextCoachHash = nextCoach ? hashCode(nextCoach) : null;
+    const nextAdminHash = nextAdmin ? hashCode(nextAdmin) : null;
+
+    const updatedDoc = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      const currentOverride = snap.exists ? snap.data() || {} : {};
+      const active = buildPasscodeMatchers(currentOverride, getCodes(), warn);
+
+      // Prevent updating one code so that it collides with the other active code.
+      if (nextCoach && !nextAdmin && active.adminEnabled && active.adminMatches(nextCoach)) {
+        throw new CoachSignInError(
+          "invalid-argument",
+          "Coach Code Cannot Match The Current Admin Code."
+        );
+      }
+      if (nextAdmin && !nextCoach && active.coachReady && active.coachMatches(nextAdmin)) {
+        throw new CoachSignInError(
+          "invalid-argument",
+          "Admin Code Cannot Match The Current Coach Code."
+        );
+      }
+
+      const timestamp = now();
+      const nextDoc = {
+        ...currentOverride,
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedAtMs: timestamp,
+        updatedBy: admin.uid,
+        updatedByName: admin.displayName,
+      };
+      if (nextCoachHash) {
+        nextDoc.coach = nextCoachHash;
+        nextDoc.coachUpdatedAt = timestamp;
+        nextDoc.coachUpdatedBy = admin.uid;
+        nextDoc.coachUpdatedByName = admin.displayName;
+      }
+      if (nextAdminHash) {
+        nextDoc.admin = nextAdminHash;
+        nextDoc.adminUpdatedAt = timestamp;
+        nextDoc.adminUpdatedBy = admin.uid;
+        nextDoc.adminUpdatedByName = admin.displayName;
+      }
+
+      tx.set(docRef, nextDoc);
+      return nextDoc;
+    });
+
+    return {
+      updated: { coach: Boolean(nextCoach), admin: Boolean(nextAdmin) },
+      status: formatPasscodeStatus(updatedDoc, getCodes()),
+    };
+  };
+}
+
 module.exports = {
   ADMIN_SESSION_CLAIM,
   STAFF_SESSION_CLAIM,
   STAFF_SESSION_VERSION,
   ATTEMPTS_COLLECTION,
+  SERVER_CONFIG_COLLECTION,
+  PASSCODES_DOC_ID,
   ATTEMPT_WINDOW_MS,
   MAX_FAILED_ATTEMPTS,
   MIN_CODE_LENGTH,
@@ -445,7 +720,10 @@ module.exports = {
   buildCoachEmail,
   clientAddressFromRequest,
   createCoachSignIn,
+  createManageStaffCodes,
+  hashCode,
   isUsableCode,
   normalizeCode,
   rateLimitBucket,
+  verifyHashedCode,
 };
