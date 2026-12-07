@@ -889,10 +889,14 @@ export default function NavV2() {
       ? [
           { to: "/summary", label: "Summary" },
           { to: "/admin", label: "Admin" },
+          { to: "/season", label: "Seasons" },
           { to: "/football", label: "Football Sim" },
         ]
       : coach
-      ? [{ to: "/football", label: "Football Sim" }]
+      ? [
+          { to: "/season", label: "Seasons" },
+          { to: "/football", label: "Football Sim" },
+        ]
       : [{ to: "/progress", label: "Progress" }]),
   ];
 

@@ -4,6 +4,7 @@ import { useActiveAthlete } from "../context/ActiveAthleteContext";
 import {
   fetchAthleteSessions,
   fetchLastAttendanceCheckinDates,
+  isInactiveOnTeam,
   listRoster,
   loadProfileRemote,
   loadAttendanceSheet,
@@ -182,7 +183,9 @@ export default function HomeV2() {
     const resolvedTeam = normalizeTeam(
       profile.team || profile.teamAnchor || teamSelection || ""
     );
-    if (!resolvedTeam) {
+    // Graduated or left this team: they keep their history but no longer
+    // check in to its attendance sheet.
+    if (!resolvedTeam || isInactiveOnTeam(profile, resolvedTeam)) {
       setCheckinState(null);
       setLoadingCheckinState(false);
       setCheckinError(null);
@@ -247,7 +250,7 @@ export default function HomeV2() {
       return;
     }
     const resolvedTeam = normalizeTeam(profile.team || profile.teamAnchor || teamSelection || "");
-    if (!resolvedTeam) return;
+    if (!resolvedTeam || isInactiveOnTeam(profile, resolvedTeam)) return;
     const teamDef = TEAM_DEFINITIONS.find((d) => d.id === resolvedTeam);
     if (!teamDef || teamDef.sport === "football") return; // football uses the other flow
 
@@ -574,8 +577,13 @@ export default function HomeV2() {
               inactiveAthletes.push({ name, daysSince });
             }
           }
-        } else if (sheet.dates.length > 0) {
-          // Never attended
+        } else if (
+          sheet.dates.length > 0 &&
+          now.getTime() - new Date(`${sheet.dates.slice().sort()[0]}T12:00:00`).getTime() >=
+            14 * 24 * 60 * 60 * 1000
+        ) {
+          // Never attended, on a sheet that has been running for two weeks or
+          // more. A sheet that just started (a new season) flags nobody yet.
           const name = `${athlete.firstName} ${athlete.lastName}`.trim();
           if (!inactiveAthletes.some(a => a.name === name)) {
             inactiveAthletes.push({ name, daysSince: 999 });
@@ -757,7 +765,7 @@ export default function HomeV2() {
   const selfCheckinTeam = (() => {
     if (isCoach || !profile) return null;
     const resolved = normalizeTeam(profile.team || profile.teamAnchor || teamSelection || "");
-    if (!resolved) return null;
+    if (!resolved || isInactiveOnTeam(profile, resolved)) return null;
     const def = TEAM_DEFINITIONS.find((d) => d.id === resolved);
     if (!def || def.sport === "football") return null;
     return resolved;

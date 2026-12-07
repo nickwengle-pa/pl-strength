@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { recentSessions, type SessionRecord } from "../lib/db";
+import { recentSessions, type SessionRecord, type Team } from "../lib/db";
+import { sinceSeason, useSeasonView } from "../lib/useSeason";
+import SeasonSwitch from "./SeasonSwitch";
 import { roundToPlate } from "../lib/tm";
 
 type Lift = "bench" | "squat" | "deadlift";
@@ -26,6 +28,8 @@ const LIFT_COLORS: Record<Lift, { line: string; fill: string; pr: string }> = {
 type Props = {
   lift: Lift;
   unit: "lb" | "kg";
+  /** Only chart lifts logged at or after this time (a season's first day). */
+  sinceMs?: number | null;
 };
 
 const roundEstimate = (value: number, unit: "lb" | "kg"): number => {
@@ -33,7 +37,7 @@ const roundEstimate = (value: number, unit: "lb" | "kg"): number => {
   return roundToPlate(value, unit, unit === "lb" ? 5 : 2.5);
 };
 
-export default function LiftProgressChart({ lift, unit }: Props) {
+export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props) {
   const [data, setData] = useState<ChartDataPoint[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -41,7 +45,7 @@ export default function LiftProgressChart({ lift, unit }: Props) {
     (async () => {
       setLoading(true);
       const sessions = await recentSessions(lift, 50);
-      const points: ChartDataPoint[] = sessions
+      const points: ChartDataPoint[] = sinceSeason(sessions, sinceMs, (s) => s.createdAt)
         .filter((s) => s.est1rm && s.createdAt)
         .map((s) => ({
           date: new Date(s.createdAt!),
@@ -53,7 +57,7 @@ export default function LiftProgressChart({ lift, unit }: Props) {
       setData(points);
       setLoading(false);
     })();
-  }, [lift, unit]);
+  }, [lift, unit, sinceMs]);
 
   if (loading) {
     return (
@@ -69,8 +73,10 @@ export default function LiftProgressChart({ lift, unit }: Props) {
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-bold text-gray-900">{LIFT_LABELS[lift]}</h3>
         </div>
-        <div className="h-32 flex items-center justify-center text-sm text-gray-500">
-          Log More Sessions To See Your Progress Chart
+        <div className="h-32 flex items-center justify-center text-center text-sm text-gray-500">
+          {sinceMs != null
+            ? "Not Enough Lifts Yet This Season. Earlier Lifts Are Under All Time."
+            : "Log More Sessions To See Your Progress Chart"}
         </div>
       </div>
     );
@@ -278,20 +284,27 @@ export default function LiftProgressChart({ lift, unit }: Props) {
 
 type AllLiftsProps = {
   unit: "lb" | "kg";
+  /**
+   * The athlete's team. When it has started a season, the charts show that
+   * season with an "All time" switch. Leave it out to always show everything.
+   */
+  team?: Team | null;
 };
 
-export function AllLiftsProgressCharts({ unit }: AllLiftsProps) {
+export function AllLiftsProgressCharts({ unit, team }: AllLiftsProps) {
   const lifts: Lift[] = ["bench", "squat", "deadlift"];
+  const { season, view, setView, sinceMs } = useSeasonView(team);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-gray-900">📈 Lift Progress</h2>
         <span className="text-sm text-gray-500">Est. 1RM Over Time</span>
       </div>
+      <SeasonSwitch season={season} view={view} onChange={setView} />
       <div className="grid gap-4 md:grid-cols-2">
         {lifts.map((lift) => (
-          <LiftProgressChart key={lift} lift={lift} unit={unit} />
+          <LiftProgressChart key={lift} lift={lift} unit={unit} sinceMs={sinceMs} />
         ))}
       </div>
     </div>

@@ -123,11 +123,10 @@ service cloud.firestore {
 
     match /athletes/{uid}/profile/{doc} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isCoach() || isAdmin());
-      allow create, update: if isSignedIn() && (
-        request.auth.uid == uid ||
-        isCoach() ||
-        isAdmin()
-      );
+      allow create: if isCoach() || isAdmin()
+        || (isSelf(uid) && !("inactiveTeams" in request.resource.data));
+      allow update: if isCoach() || isAdmin()
+        || (isSelf(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["inactiveTeams"]));
       allow delete: if isSignedIn() && (request.auth.uid == uid || isAdmin());
     }
 
@@ -144,10 +143,72 @@ service cloud.firestore {
       allow read, write: if isSignedIn() && (request.auth.uid == uid || isCoach() || isAdmin());
     }
 
+    // ---- Seasons ----
+    //
+    // Once a team has started a season, its attendance sheet carries a
+    // seasonId. Starting a season replaces the whole sheet, so a device that
+    // still holds last season's copy must not be able to save it back on top.
+    // Every save therefore has to:
+    //   - leave seasonId exactly as stored (the app sends back the one it
+    //     loaded, so a copy from an earlier season does not match), and
+    //   - carry seasonWriteAt set by the server on THIS write (builds from
+    //     before seasons existed never send it, so their saves are refused
+    //     until they update).
+    // Only an admin can change the seasonId (Start New Season and its Undo),
+    // and only with seasonSetAt stamped on that write.
+    // A sheet with no seasonId (a team that never started a season) behaves
+    // exactly as before.
+    function sheetSeason(d) {
+      return d.get("seasonId", null);
+    }
+
+    function stampedNow() {
+      return request.resource.data.get("seasonWriteAt", null) == request.time;
+    }
+
+    function seasonSetNow() {
+      return request.resource.data.get("seasonSetAt", null) == request.time;
+    }
+
+    function validSeasonId(d) {
+      return sheetSeason(d) is string
+        && sheetSeason(d).size() > 0
+        && sheetSeason(d).size() <= 128;
+    }
+
     match /attendance/{team} {
       allow read: if isCoach() || isAdmin();
-      allow create, update: if isCoach() || isAdmin();
+      allow create: if (isCoach() && sheetSeason(request.resource.data) == null)
+        || (isAdmin() && (
+          sheetSeason(request.resource.data) == null
+          || (seasonSetNow() && validSeasonId(request.resource.data))
+        ));
+      allow update: if (isCoach() || isAdmin()) && (
+        (
+          sheetSeason(request.resource.data) == sheetSeason(resource.data)
+          && (sheetSeason(resource.data) == null || stampedNow())
+        )
+        || (isAdmin() && seasonSetNow() && validSeasonId(request.resource.data))
+      );
       allow delete: if isAdmin();
+    }
+
+    // A team's attendance sheet as it was when a season was closed. Written
+    // once by Start New Season and never changed or deleted from a browser,
+    // so last season's attendance cannot be lost.
+    match /seasonArchives/{archiveId} {
+      allow get: if isCoach() || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.archivedAt == request.time
+        && request.resource.data.sheet is map;
+      allow update, delete: if false;
+    }
+
+    // Record of each Start New Season run, used to resume or undo it.
+    match /seasonRollovers/{rolloverId} {
+      allow read, create, update: if isAdmin();
+      allow delete: if false;
     }
 
     match /attendanceStatus/{team} {

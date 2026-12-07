@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ensureAnon,
+  historyTeams,
+  isInactiveOnTeam,
   loadProfileRemote,
   recentSessions,
   saveSession,
@@ -13,6 +15,8 @@ import {
 import { useActiveAthlete } from "../context/ActiveAthleteContext";
 import { estimate1RM, roundToPlate } from "../lib/tm";
 import { useToast } from "../context/ToastContext";
+import { sinceSeason, useSeasonView } from "../lib/useSeason";
+import SeasonSwitch from "../components/SeasonSwitch";
 
 type Lift = "bench" | "squat" | "deadlift";
 
@@ -42,6 +46,22 @@ export default function ProgressV2() {
     : "";
 
   const sessionTeam = (teamSelection || profile?.team || activeAthlete?.team) as Team | undefined;
+  // Someone who graduated from or left this team has no "this season" on it:
+  // their history is simply shown in full.
+  const {
+    season,
+    view: seasonView,
+    setView: setSeasonView,
+    sinceMs,
+  } = useSeasonView(isInactiveOnTeam(profile, sessionTeam) ? null : sessionTeam);
+  // "All time" also brings in lifts logged for a team the athlete is no
+  // longer on, so nothing they did disappears.
+  const inactiveKey = Object.keys(profile?.inactiveTeams ?? {}).join(",");
+  const sessionTeams = useMemo(
+    () => (seasonView === "all" ? historyTeams(profile, sessionTeam) : sessionTeam),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seasonView, sessionTeam, inactiveKey]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -84,7 +104,7 @@ export default function ProgressV2() {
     (async () => {
       setLoading(true);
       try {
-        const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeam);
+        const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeams);
         setSessions(data.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
       } catch (err) {
         console.debug("Could not load sessions for progress", err);
@@ -92,7 +112,7 @@ export default function ProgressV2() {
         setLoading(false);
       }
     })();
-  }, [uid, selectedLift, targetUid, sessionTeam]);
+  }, [uid, selectedLift, targetUid, sessionTeams]);
 
   const unit = (profile?.unit || "lb") as Unit;
   const currentTM = profile?.tm?.[selectedLift] || 0;
@@ -105,12 +125,19 @@ export default function ProgressV2() {
     profile?.liftCycles?.[selectedLift] ??
     (!hasLiftCycleMap ? profile?.currentCycle : undefined) ?? 1;
 
-  const prSessions = sessions.filter(s => s.pr);
-  const maxEst1RM = sessions.length > 0
-    ? Math.max(...sessions.map((s) => roundEstimate(s.est1rm || 0, unit)))
-    : 0;
-  const avgAMRAP = sessions.length > 0
-    ? sessions.reduce((sum, s) => sum + (s.amrap?.reps || 0), 0) / sessions.length
+  // `sessions` is everything that was loaded; `shown` is what the season
+  // switch leaves in view. Only what is displayed is filtered: the week,
+  // cycle and training max above come from the profile and never change here.
+  const shown = sinceSeason(sessions, sinceMs, (s) => s.createdAt);
+  const bestOf = (list: SessionRecord[]): number =>
+    list.length > 0 ? Math.max(...list.map((s) => roundEstimate(s.est1rm || 0, unit))) : 0;
+  const prSessions = shown.filter(s => s.pr);
+  const maxEst1RM = bestOf(shown);
+  const allTimeMax = bestOf(sessions);
+  const allTimePrCount = sessions.filter((s) => s.pr).length;
+  const inSeasonView = sinceMs != null;
+  const avgAMRAP = shown.length > 0
+    ? shown.reduce((sum, s) => sum + (s.amrap?.reps || 0), 0) / shown.length
     : 0;
 
   const handleSaveQuickPR = async () => {
@@ -138,7 +165,7 @@ export default function ProgressV2() {
         createdAt: Date.now(),
       };
       await saveSession(record, targetUid || uid, { requireRemote: true });
-      const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeam);
+      const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeams);
       setSessions(data.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
       setPrWeight(""); setPrReps(""); setPrNote("");
       setShowQuickPR(false);
@@ -227,19 +254,25 @@ export default function ProgressV2() {
           })}
         </div>
 
+        <SeasonSwitch season={season} view={seasonView} onChange={setSeasonView} />
+
         {/* Stats */}
         <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
           <StatCard label="Current TM" value={currentTM || "—"} suffix={unit} accent="text-v2-accent-300" />
           <StatCard
-            label="Max Est. 1RM"
+            label={inSeasonView ? "Season Best Est. 1RM" : "Max Est. 1RM"}
             value={maxEst1RM ? roundEstimate(maxEst1RM, unit) : "—"}
-            suffix={unit}
+            suffix={
+              inSeasonView && allTimeMax > 0
+                ? `${unit} · All Time ${roundEstimate(allTimeMax, unit)}`
+                : unit
+            }
             accent="text-v2-ink-50"
           />
           <StatCard
-            label="Total PRs"
+            label={inSeasonView ? "PRs This Season" : "Total PRs"}
             value={prSessions.length}
-            suffix="Records"
+            suffix={inSeasonView ? `Records · All Time ${allTimePrCount}` : "Records"}
             accent="text-v2-success-300"
           />
           <StatCard
@@ -261,16 +294,30 @@ export default function ProgressV2() {
               Complete your first workout to start tracking progress.
             </div>
           </div>
+        ) : shown.length === 0 ? (
+          <div className="bg-v2-surface-900 border border-v2-surface-800 rounded-v2-md py-10 px-4 text-center font-v2-body text-v2-sm text-v2-ink-400">
+            No {cap(selectedLift)} lifts yet in the {season?.label} season.
+            <div className="mt-1 text-v2-ink-500">
+              Earlier lifts are all still here under All Time.
+            </div>
+            <button
+              type="button"
+              onClick={() => setSeasonView("all")}
+              className="mt-4 min-h-touch px-4 py-2 border border-v2-surface-700 bg-v2-surface-950 hover:bg-v2-surface-800 text-v2-ink-100 font-v2-heading text-v2-xs font-bold uppercase tracking-widest rounded-v2-sm transition-colors duration-v2-quick"
+            >
+              Show All Time
+            </button>
+          </div>
         ) : (
           <>
             <ChartCard label="Training Max Progress">
-              <TMChart sessions={sessions} unit={unit} currentTM={currentTM} />
+              <TMChart sessions={shown} unit={unit} currentTM={currentTM} />
             </ChartCard>
             <ChartCard label="Estimated 1RM Over Time">
-              <Est1RMChart sessions={sessions} unit={unit} />
+              <Est1RMChart sessions={shown} unit={unit} />
             </ChartCard>
             <ChartCard label="AMRAP Reps Trend">
-              <AMRAPChart sessions={sessions} />
+              <AMRAPChart sessions={shown} />
             </ChartCard>
 
             <SectionCard label="PR Timeline" accentClass="bg-v2-success-500">
@@ -316,7 +363,7 @@ export default function ProgressV2() {
 
             <SectionCard label="Recent Sessions" accentClass="bg-v2-accent-700">
               <div className="divide-y divide-v2-surface-800">
-                {sessions.slice(-20).reverse().map((s, idx) => {
+                {shown.slice(-20).reverse().map((s, idx) => {
                   const amrapReps = s.amrap?.reps ?? 0;
                   const amrapWeight = s.amrap?.weight ?? 0;
                   return (
