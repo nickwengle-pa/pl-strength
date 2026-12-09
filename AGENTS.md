@@ -12,7 +12,8 @@ Authoritative guide for AI coding agents and human contributors working on **PL 
 ## 2. Key Directories & Modules
 - `src/App.tsx` — Root router, auth gate, `APP_VERSION` (must match `public/sw.js` `CACHE_NAME`).
 - `src/lib/firebase.ts` — Defensive Firebase initialization + local emulator wiring (`VITE_USE_EMULATORS=1`).
-- `src/lib/db.ts` — Core Firestore domain layer (teams, profiles, sessions, roster, attendance, roles, quotes, outline, report settings).
+- `src/lib/db/` — Modular Firestore domain layer (`client.ts`, `teams.ts`, `equipment.ts`, `schemas.ts` with Zod runtime validation, `program.ts`, `reports.ts`, `quotes.ts`, `attendance.ts`, `core.ts`) re-exported via `src/lib/db/index.ts`.
+- `src/features/` — Extracted feature modules (`attendance/attendanceUtils.ts`, `roster/RosterParts.tsx`).
 - `src/lib/season.ts` & `src/lib/useSeason.ts` — Per-team season rollover, archive, and undo engine.
 - `src/lib/tm.ts` — 5/3/1 percentages, Epley 1RM formula, plate rounding.
 - `src/lib/athleteReport.ts` & `src/lib/reportHtml.ts` — Branded printable athlete PDF report card with SVG est. 1RM charts and optional coach/AI narrative.

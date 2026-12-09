@@ -289,4 +289,25 @@ describe("what still has to work", () => {
       })
     );
   });
+
+  test("coaches can update reportSettings only for teams in their scope", async () => {
+    await seed({
+      "roles/coach": { roles: ["coach"], teamScopes: ["football-varsity"] },
+    });
+    await assertSucceeds(
+      setDoc(doc(asCoach(), "reportSettings/football-varsity"), {
+        schoolName: "Purchase Line",
+      })
+    );
+    await assertFails(
+      setDoc(doc(asCoach(), "reportSettings/boys-basketball-varsity"), {
+        schoolName: "Wrong Team",
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(asAdmin(), "reportSettings/boys-basketball-varsity"), {
+        schoolName: "Admin Allowed",
+      })
+    );
+  });
 });

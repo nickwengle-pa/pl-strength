@@ -85,7 +85,7 @@ service cloud.firestore {
 
     function hasTeamScope(uid, teamId) {
       return !isSignedIn() ? false :
-             !teamId || teamId == "" ? true :
+             !(teamId is string) || teamId == "" ? true :
              isAdmin() ? true :
              !(isCoach() && request.auth.uid == uid) ? false :
              coachTeamScopes(uid).hasAny([teamId]);
