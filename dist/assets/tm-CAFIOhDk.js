@@ -1,0 +1,1 @@
+function u(){return[.4,.5,.6]}function a(n){return n===1?[.65,.75,.85]:n===2?[.7,.8,.9]:[.75,.85,.95]}function o(n,r){return n*(1+.0333*r)}function s(n,r,e){const t=r==="lb"?5:e||2.5;return Math.round(n/t)*t}export{a,o as e,s as r,u as w};

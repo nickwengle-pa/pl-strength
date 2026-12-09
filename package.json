@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --test tests/aiCoach.unit.test.mjs tests/coachSignIn.unit.test.mjs",
     "sync:football": "node scripts/sync-football-simulator.mjs",
     "verify:football": "node scripts/sync-football-simulator.mjs --check",
     "prebuild": "node scripts/sync-football-simulator.mjs --check",

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Unit Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Run unit tests (AI Coach + Coach Sign-In)
+        run: npm run test:unit
+
+      - name: Verify Cloud Functions syntax & exports
+        env:
+          GCLOUD_PROJECT: demo-pl-strength
+        run: |
+          node -c firebase-functions/index.js
+          node -c firebase-functions/coachSignIn.js
+          node -c firebase-functions/aiCoach.js
+          node -e 'const fn = require("./firebase-functions/index.js"); const required = ["coachSignIn","manageStaffCodes","generateAthleteReportNarrative","adviseAthleteProgression","askRosterAssistant","athleteSessionHelper"]; for (const name of required) { if (typeof fn[name] !== "function") throw new Error("Missing export: " + name); } console.log("Verified exports:", Object.keys(fn).join(", "));'
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Verify football simulator lockfile
+        run: npm run verify:football
+
+      - name: Production Vite build
+        run: npm run build

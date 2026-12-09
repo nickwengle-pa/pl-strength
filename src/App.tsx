@@ -1,50 +1,43 @@
-import React, { useEffect, useRef } from "react";
+import React, { Suspense, lazy, useEffect, useRef } from "react";
 import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
-import Nav from "./components/Nav";
 import NavV2 from "./components/NavV2";
 import ActiveAthleteBanner from "./components/ActiveAthleteBanner";
-import Home from "./routes/Home";
-import HomeV2 from "./routes/HomeV2";
-import Session from "./routes/Session";
-import SessionV2 from "./routes/SessionV2";
-import Roster from "./routes/Roster";
-import RosterV2 from "./routes/RosterV2";
-import Calculator from "./routes/Calculator";
-import CalculatorV2 from "./routes/CalculatorV2";
-import Summary from "./routes/Summary";
-import SummaryV2 from "./routes/SummaryV2";
-import Progress from "./routes/Progress";
-import ProgressV2 from "./routes/ProgressV2";
-import Sheets from "./routes/Sheets";
-import SheetsV2 from "./routes/SheetsV2";
-import Admin from "./routes/Admin";
-import AdminV2 from "./routes/AdminV2";
-import Profile from "./routes/Profile";
-import ProfileV2 from "./routes/ProfileV2";
-import Exercises from "./routes/Exercises";
-import ExercisesV2 from "./routes/ExercisesV2";
-import ProgramOutline from "./routes/ProgramOutline";
-import ProgramOutlineV2 from "./routes/ProgramOutlineV2";
-import Attendance from "./routes/Attendance";
-import AttendanceV2 from "./routes/AttendanceV2";
-import SignIn from "./routes/SignIn";
-import SignInV2 from "./routes/SignInV2";
-import Welcome from "./routes/Welcome";
-import WelcomeV2 from "./routes/WelcomeV2";
-import V2Switch from "./components/V2Switch";
-import Turf from "./routes/Turf";
-import TurfV2 from "./routes/TurfV2";
-import Accessory from "./routes/Accessory";
-import AccessoryV2 from "./routes/AccessoryV2";
-import FootballSimulator from "./routes/FootballSimulator";
-import FootballSimulatorV2 from "./routes/FootballSimulatorV2";
-import SeasonV2 from "./routes/SeasonV2";
 import { useAuth } from "./lib/auth";
 import { ActiveAthleteProvider } from "./context/ActiveAthleteContext";
 import { ToastProvider } from "./context/ToastContext";
 
-// App version - keep in sync with main.tsx
-export const APP_VERSION = '3.0.11';
+const HomeV2 = lazy(() => import("./routes/HomeV2"));
+const SessionV2 = lazy(() => import("./routes/SessionV2"));
+const RosterV2 = lazy(() => import("./routes/RosterV2"));
+const CalculatorV2 = lazy(() => import("./routes/CalculatorV2"));
+const SummaryV2 = lazy(() => import("./routes/SummaryV2"));
+const ProgressV2 = lazy(() => import("./routes/ProgressV2"));
+const SheetsV2 = lazy(() => import("./routes/SheetsV2"));
+const AdminV2 = lazy(() => import("./routes/AdminV2"));
+const ProfileV2 = lazy(() => import("./routes/ProfileV2"));
+const ExercisesV2 = lazy(() => import("./routes/ExercisesV2"));
+const ProgramOutlineV2 = lazy(() => import("./routes/ProgramOutlineV2"));
+const AttendanceV2 = lazy(() => import("./routes/AttendanceV2"));
+const SignInV2 = lazy(() => import("./routes/SignInV2"));
+const WelcomeV2 = lazy(() => import("./routes/WelcomeV2"));
+const TurfV2 = lazy(() => import("./routes/TurfV2"));
+const AccessoryV2 = lazy(() => import("./routes/AccessoryV2"));
+const FootballSimulatorV2 = lazy(() => import("./routes/FootballSimulatorV2"));
+const SeasonV2 = lazy(() => import("./routes/SeasonV2"));
+const Guide = lazy(() => import("./routes/Guide"));
+
+// App version - keep in sync with public/sw.js CACHE_NAME
+export const APP_VERSION = "3.1.0";
+
+function RouteLoader() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center bg-v2-surface-950">
+      <span className="font-v2-heading text-v2-xs uppercase tracking-[0.22em] text-v2-ink-500 animate-pulse">
+        Loading...
+      </span>
+    </div>
+  );
+}
 
 export default function App() {
   const { user, initializing, signingInWithLink } = useAuth();
@@ -68,56 +61,66 @@ export default function App() {
 
   // Welcome page is always accessible (NFC landing)
   if (isWelcomePage) {
-    return <V2Switch v1={<Welcome />} v2={<WelcomeV2 />} />;
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <WelcomeV2 />
+      </Suspense>
+    );
   }
 
   if (initializing || signingInWithLink) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 text-gray-600">
+      <div className="min-h-screen flex items-center justify-center bg-v2-surface-950 text-v2-ink-400 font-v2-heading uppercase tracking-[0.2em] text-xs">
         Loading Your Account...
       </div>
     );
   }
 
   if (!user) {
-    return <V2Switch v1={<SignIn />} v2={<SignInV2 />} />;
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <SignInV2 />
+      </Suspense>
+    );
   }
 
   return (
     <ToastProvider>
-    <ActiveAthleteProvider>
-      <div className="min-h-full flex flex-col">
-        <div className="print:hidden">
-          <V2Switch v1={<Nav />} v2={<NavV2 />} />
-          <ActiveAthleteBanner />
+      <ActiveAthleteProvider>
+        <div className="min-h-full flex flex-col">
+          <div className="print:hidden">
+            <NavV2 />
+            <ActiveAthleteBanner />
+          </div>
+          <main className="flex-1">
+            <Suspense fallback={<RouteLoader />}>
+              <Routes>
+                <Route path="/" element={<HomeV2 />} />
+                <Route path="/session" element={<SessionV2 />} />
+                <Route path="/summary" element={<SummaryV2 />} />
+                <Route path="/progress" element={<ProgressV2 />} />
+                <Route path="/calculator" element={<CalculatorV2 />} />
+                <Route path="/sheets" element={<SheetsV2 />} />
+                <Route path="/program-outline" element={<ProgramOutlineV2 />} />
+                <Route path="/exercises" element={<ExercisesV2 />} />
+                <Route path="/turf" element={<TurfV2 />} />
+                <Route path="/accessory" element={<AccessoryV2 />} />
+                <Route path="/roster" element={<RosterV2 />} />
+                <Route path="/attendance" element={<AttendanceV2 />} />
+                <Route path="/admin" element={<AdminV2 />} />
+                <Route path="/football" element={<FootballSimulatorV2 />} />
+                <Route path="/season" element={<SeasonV2 />} />
+                <Route path="/guide" element={<Guide />} />
+                <Route path="/profile" element={<ProfileV2 />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </main>
+          <footer className="py-2 text-center text-xs text-gray-400 print:hidden">
+            v{APP_VERSION}
+          </footer>
         </div>
-        <main className="flex-1">
-          <Routes>
-            <Route path="/" element={<V2Switch v1={<Home />} v2={<HomeV2 />} />} />
-            <Route path="/session" element={<V2Switch v1={<Session />} v2={<SessionV2 />} />} />
-            <Route path="/summary" element={<V2Switch v1={<Summary />} v2={<SummaryV2 />} />} />
-            <Route path="/progress" element={<V2Switch v1={<Progress />} v2={<ProgressV2 />} />} />
-            <Route path="/calculator" element={<V2Switch v1={<Calculator />} v2={<CalculatorV2 />} />} />
-            <Route path="/sheets" element={<V2Switch v1={<Sheets />} v2={<SheetsV2 />} />} />
-            <Route path="/program-outline" element={<V2Switch v1={<ProgramOutline />} v2={<ProgramOutlineV2 />} />} />
-            <Route path="/exercises" element={<V2Switch v1={<Exercises />} v2={<ExercisesV2 />} />} />
-            <Route path="/turf" element={<V2Switch v1={<Turf />} v2={<TurfV2 />} />} />
-            <Route path="/accessory" element={<V2Switch v1={<Accessory />} v2={<AccessoryV2 />} />} />
-            <Route path="/roster" element={<V2Switch v1={<Roster />} v2={<RosterV2 />} />} />
-            <Route path="/attendance" element={<V2Switch v1={<Attendance />} v2={<AttendanceV2 />} />} />
-            <Route path="/admin" element={<V2Switch v1={<Admin />} v2={<AdminV2 />} />} />
-            <Route path="/football" element={<V2Switch v1={<FootballSimulator />} v2={<FootballSimulatorV2 />} />} />
-            {/* One screen for both looks: it is new, so there is no v1 of it. */}
-            <Route path="/season" element={<SeasonV2 />} />
-            <Route path="/profile" element={<V2Switch v1={<Profile />} v2={<ProfileV2 />} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </main>
-        <footer className="py-2 text-center text-xs text-gray-400 print:hidden">
-          v{APP_VERSION}
-        </footer>
-      </div>
-    </ActiveAthleteProvider>
+      </ActiveAthleteProvider>
     </ToastProvider>
   );
 }
