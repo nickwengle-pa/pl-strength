@@ -2,7 +2,7 @@ import React from 'react';
 
 type State = { error: Error | null };
 
-export default class ErrorBoundary extends React.Component<React.PropsWithChildren<{}>, State> {
+export default class ErrorBoundary extends React.Component<React.PropsWithChildren, State> {
   constructor(props: any) {
     super(props);
     this.state = { error: null };

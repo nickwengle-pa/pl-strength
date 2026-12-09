@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
+    "lint": "biome lint src scripts firebase-functions",
+    "test": "vitest run",
     "test:unit": "node --test tests/aiCoach.unit.test.mjs tests/coachSignIn.unit.test.mjs",
     "sync:football": "node scripts/sync-football-simulator.mjs",
     "verify:football": "node scripts/sync-football-simulator.mjs --check",
@@ -20,14 +22,17 @@
     "react-router-dom": "^6.26.2"
   },
   "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.21",
     "firebase-admin": "^13.6.0",
+    "jsdom": "^25.0.1",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.18",
     "typescript": "^5.6.3",
-    "vite": "^5.4.10"
+    "vite": "^5.4.10",
+    "vitest": "^2.1.9"
   }
 }

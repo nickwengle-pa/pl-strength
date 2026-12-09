@@ -58,6 +58,7 @@ class AiCoachError extends Error {
 const cleanShortText = (value, maxLength) => {
   if (typeof value !== "string") return "";
   return value
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally strip ASCII control chars
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -67,6 +68,7 @@ const cleanShortText = (value, maxLength) => {
 const cleanMultilineText = (value, maxLength) => {
   if (typeof value !== "string") return "";
   return value
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally strip ASCII control chars
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, " ")
     .replace(/\r\n/g, "\n")
     .trim()

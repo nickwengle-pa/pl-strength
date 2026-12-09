@@ -39,7 +39,9 @@ Authoritative guide for AI coding agents and human contributors working on **PL 
 ## 4. Required Verification Commands
 Run before finishing any change:
 ```bash
-npm run test:unit       # Fast unit tests (aiCoach + coachSignIn fakes)
+npm test                # Frontend Vitest suite (5/3/1 math, reports, AI privacy, storage)
+npm run test:unit       # Cloud Functions unit tests (aiCoach + coachSignIn fakes)
+npm run lint            # Biome linter across src, scripts, firebase-functions
 npm run typecheck       # TypeScript strict check (tsc --noEmit)
 npm run verify:football # Verify vendored football simulator lockfile
 npm run build           # Production Vite build (updates dist/)

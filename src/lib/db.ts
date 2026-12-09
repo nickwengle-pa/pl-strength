@@ -4256,7 +4256,7 @@ export async function reviewAttendanceCheckin(options: {
     const nextLockedDates = nextSessionState.lockedDates;
 
     const checkinSessionsForDate = nextSessionsByDate[date] ?? [];
-    let nextCheckinSessionKey =
+    const nextCheckinSessionKey =
       checkin.sessionKey &&
       checkinSessionsForDate.some((session) => session.key === checkin.sessionKey)
         ? checkin.sessionKey
@@ -4402,7 +4402,7 @@ export async function selfCheckInToAttendanceSheet(options: {
   const sheet = await loadAttendanceSheet(team);
 
   // Find existing athlete entry by uid or matching name
-  let athlete = sheet.athletes.find(
+  const athlete = sheet.athletes.find(
     (a) => (a.uid && a.uid === uid) ||
     (firstName && lastName &&
       sanitizeName(a.firstName).toLowerCase() === firstName.toLowerCase() &&
@@ -4918,7 +4918,7 @@ export async function signInCoachWithCode(options: {
     throw new CoachSignInError("functions/internal", "We Could Not Sign You In. Try Again In A Moment.");
   }
 
-  let credential;
+  let credential: UserCredential;
   try {
     credential = await signInWithCustomToken(auth, data.token);
   } catch (err: any) {
@@ -5369,7 +5369,7 @@ export async function bestEst1RM(
   const rows = await recentSessions(lift, sample, targetUid, team);
   const ests = rows
     .map((r) => (typeof r.est1rm === "number" ? r.est1rm : Number(r.est1rm)))
-    .filter((v): v is number => typeof v === "number" && !isNaN(v));
+    .filter((v): v is number => typeof v === "number" && !Number.isNaN(v));
   if (!ests.length) return 0;
   return Math.max(...ests);
 }

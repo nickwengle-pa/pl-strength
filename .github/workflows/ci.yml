@@ -23,7 +23,10 @@ jobs:
       - name: Install web dependencies
         run: npm ci
 
-      - name: Run unit tests (AI Coach + Coach Sign-In)
+      - name: Run frontend Vitest suite
+        run: npm test
+
+      - name: Run Cloud Functions unit tests (AI Coach + Coach Sign-In)
         run: npm run test:unit
 
       - name: Verify Cloud Functions syntax & exports
@@ -34,6 +37,9 @@ jobs:
           node -c firebase-functions/coachSignIn.js
           node -c firebase-functions/aiCoach.js
           node -e 'const fn = require("./firebase-functions/index.js"); const required = ["coachSignIn","manageStaffCodes","generateAthleteReportNarrative","adviseAthleteProgression","askRosterAssistant","athleteSessionHelper"]; for (const name of required) { if (typeof fn[name] !== "function") throw new Error("Missing export: " + name); } console.log("Verified exports:", Object.keys(fn).join(", "));'
+
+      - name: Lint with Biome
+        run: npm run lint
 
       - name: TypeScript typecheck
         run: npm run typecheck

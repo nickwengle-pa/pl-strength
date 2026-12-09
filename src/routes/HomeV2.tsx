@@ -499,7 +499,7 @@ export default function HomeV2() {
     let weekPossible = 0;
     let todayPresent = 0;
     let todayTotal = 0;
-    let todaySessions: string[] = [];
+    const todaySessions: string[] = [];
     const athleteWeekAttendance: Record<string, { attended: number; possible: number }> = {};
     const athleteOverallAttendance: Record<string, { attended: number; possible: number }> = {};
     const inactiveAthletes: { name: string; daysSince: number }[] = [];

@@ -4365,7 +4365,7 @@ export default function AttendanceV2() {
                           handleToggleDateLock(
                             selectedTeam,
                             date,
-                            !Boolean(selectedSheet.lockedDates?.[date])
+                            !selectedSheet.lockedDates?.[date]
                           )
                         }
                         disabled={selectedSaving || lockingDate === date}
@@ -4588,70 +4588,68 @@ export default function AttendanceV2() {
           )}
 
           {reviewDate && (
-            <>
-              {loadingReviewCheckins ? (
-                <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-300">
-                  Loading Check-Ins...
-                </div>
-              ) : pendingReviewCheckins.length === 0 ? (
-                <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-300">
-                  No Pending Check-Ins For This Date.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {pendingReviewCheckins.map((checkin) => {
-                    const athleteName = [checkin.firstName, checkin.lastName]
-                      .filter(Boolean)
-                      .join(" ")
-                      .trim();
-                    const submittedLabel = checkin.submittedAt
-                      ? new Date(checkin.submittedAt).toLocaleTimeString("en-US", {
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })
-                      : "Just Now";
-                    const disabledAction =
-                      reviewingCheckinId === checkin.id || reviewDateLocked;
-                    return (
-                      <div
-                        key={checkin.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-1.5"
-                      >
-                        <div className="min-w-0 flex items-center gap-2 text-xs text-v2-ink-300">
-                          <span className="truncate text-sm font-semibold text-v2-ink-100">
-                            {athleteName || "Unknown Athlete"}
-                          </span>
-                          <span className="hidden text-v2-ink-500 sm:inline">•</span>
-                          <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-v2-ink-400">
-                            {checkin.sessionLabel || "Session"}
-                          </span>
-                          <span className="hidden text-v2-ink-500 sm:inline">•</span>
-                          <span className="shrink-0 text-[11px] text-v2-ink-400">{submittedLabel}</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-                            onClick={() => handleReviewCheckin(checkin, "approved")}
-                            disabled={disabledAction}
-                          >
-                            {reviewingCheckinId === checkin.id ? "Saving..." : "Approve"}
-                          </button>
-                          <button
-                            type="button"
-                            className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
-                            onClick={() => handleReviewCheckin(checkin, "rejected")}
-                            disabled={disabledAction}
-                          >
-                            {reviewingCheckinId === checkin.id ? "Saving..." : "Reject"}
-                          </button>
-                        </div>
+            loadingReviewCheckins ? (
+              <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-300">
+                Loading Check-Ins...
+              </div>
+            ) : pendingReviewCheckins.length === 0 ? (
+              <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-300">
+                No Pending Check-Ins For This Date.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pendingReviewCheckins.map((checkin) => {
+                  const athleteName = [checkin.firstName, checkin.lastName]
+                    .filter(Boolean)
+                    .join(" ")
+                    .trim();
+                  const submittedLabel = checkin.submittedAt
+                    ? new Date(checkin.submittedAt).toLocaleTimeString("en-US", {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })
+                    : "Just Now";
+                  const disabledAction =
+                    reviewingCheckinId === checkin.id || reviewDateLocked;
+                  return (
+                    <div
+                      key={checkin.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0 flex items-center gap-2 text-xs text-v2-ink-300">
+                        <span className="truncate text-sm font-semibold text-v2-ink-100">
+                          {athleteName || "Unknown Athlete"}
+                        </span>
+                        <span className="hidden text-v2-ink-500 sm:inline">•</span>
+                        <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-v2-ink-400">
+                          {checkin.sessionLabel || "Session"}
+                        </span>
+                        <span className="hidden text-v2-ink-500 sm:inline">•</span>
+                        <span className="shrink-0 text-[11px] text-v2-ink-400">{submittedLabel}</span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          onClick={() => handleReviewCheckin(checkin, "approved")}
+                          disabled={disabledAction}
+                        >
+                          {reviewingCheckinId === checkin.id ? "Saving..." : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          onClick={() => handleReviewCheckin(checkin, "rejected")}
+                          disabled={disabledAction}
+                        >
+                          {reviewingCheckinId === checkin.id ? "Saving..." : "Reject"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
           )}
         </div>
 
