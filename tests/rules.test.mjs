@@ -251,4 +251,27 @@ describe("what still has to work", () => {
     await assertFails(getDoc(doc(asCoach(), "serverConfig/passcodes")));
     await assertFails(getDoc(doc(as("kid"), "serverConfig/passcodes")));
   });
+
+  test("nobody can read or write aiUsage rate-limit counters from a browser", async () => {
+    await assertFails(getDoc(doc(asAdmin(), "aiUsage/coach__2026-12-09")));
+    await assertFails(setDoc(doc(asAdmin(), "aiUsage/coach__2026-12-09"), { count: 0 }));
+    await assertFails(getDoc(doc(asCoach(), "aiUsage/coach__2026-12-09")));
+    await assertFails(getDoc(doc(as("kid"), "aiUsage/kid__2026-12-09")));
+  });
+
+  test("only coaches and admins can read or write athlete reportNotes", async () => {
+    await assertSucceeds(
+      setDoc(doc(asCoach(), "athletes/kid/reportNotes/all"), {
+        headline: "Great Progress",
+        summary: "Steady work.",
+      })
+    );
+    await assertSucceeds(getDoc(doc(asAdmin(), "athletes/kid/reportNotes/all")));
+    await assertFails(getDoc(doc(as("kid"), "athletes/kid/reportNotes/all")));
+    await assertFails(
+      setDoc(doc(as("kid"), "athletes/kid/reportNotes/all"), {
+        headline: "Forged",
+      })
+    );
+  });
 });

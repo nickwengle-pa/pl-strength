@@ -43,6 +43,8 @@ import { useToast } from "../context/ToastContext";
 import { ConfirmModal } from "../components/ConfirmModal";
 import SeasonSwitch from "../components/SeasonSwitch";
 import { sinceSeason, useSeasonView } from "../lib/useSeason";
+import AthleteReportNarrativeCard from "../components/AthleteReportNarrativeCard";
+import type { AthleteReportNarrative } from "../lib/aiReport";
 
 // Teams an athlete graduated from or left (moving up to varsity is not
 // leaving: they are simply on the varsity roster now).
@@ -311,6 +313,7 @@ export default function RosterV2() {
   const [detailAttendance, setDetailAttendance] = useState<{ present: number; total: number; dates: { date: string; present: boolean }[] } | null>(null);
   const [attendanceView, setAttendanceView] = useState<"chips" | "calendar">("chips");
   const [exportingReport, setExportingReport] = useState(false);
+  const [detailNarrative, setDetailNarrative] = useState<AthleteReportNarrative | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editSessionDraft, setEditSessionDraft] = useState<Partial<SessionRecord>>({});
   const [sessionSaving, setSessionSaving] = useState(false);
@@ -1554,6 +1557,7 @@ export default function RosterV2() {
         sessions: shownDetailSessions,
         attendance: detailAttendance,
         settings,
+        narrative: detailNarrative,
       });
       await printHtmlInIframe(html);
     } catch (err: any) {
@@ -2244,6 +2248,18 @@ export default function RosterV2() {
                 </div>
               )}
             </div>
+          )}
+
+          {isCoach && detailProfile && (
+            <AthleteReportNarrativeCard
+              profile={detailProfile}
+              sessions={shownDetailSessions}
+              attendance={detailAttendance}
+              team={detailDisplayTeam}
+              seasonKey={detailSinceMs != null && detailSeason ? detailSeason.seasonId : "all"}
+              seasonLabel={detailSinceMs != null && detailSeason ? detailSeason.label : "All Time"}
+              onNarrativeChange={setDetailNarrative}
+            />
           )}
 
           <div className="space-y-3 mt-4">

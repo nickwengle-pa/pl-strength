@@ -18,6 +18,11 @@ import {
   printHtmlInIframe,
   sharedReportStyles,
 } from "./reportHtml";
+import {
+  loadAthleteReportNote,
+  resolveNarrativeForDisplay,
+  type AthleteReportNarrative,
+} from "./aiReport";
 
 const LIFT_KEYS = ["bench", "squat", "deadlift"] as const;
 type LiftKey = (typeof LIFT_KEYS)[number];
@@ -40,6 +45,8 @@ export type AthleteReportInput = {
   sessions: SessionRecord[];
   attendance: AthleteAttendance | null;
   settings: ReportSettings;
+  /** Optional coach-approved (or AI-drafted) coaching narrative for the top of the report card. */
+  narrative?: AthleteReportNarrative | null;
 };
 
 const fmtDate = (ts?: number | null): string =>
@@ -52,7 +59,7 @@ const fmtDate = (ts?: number | null): string =>
     : "";
 
 export function buildAthleteReportHtml(input: AthleteReportInput): string {
-  const { profile, sessions, attendance, settings } = input;
+  const { profile, sessions, attendance, settings, narrative } = input;
 
   const fullName =
     `${profile.firstName ?? ""} ${profile.lastName ?? ""}`.trim() || "Athlete";
@@ -410,6 +417,37 @@ export function buildAthleteReportHtml(input: AthleteReportInput): string {
     })
     .join("");
 
+  // Optional coach summary & next-cycle focus (interpolates {{NAME}} locally)
+  const coachSummaryHtml = (() => {
+    if (!narrative || narrative.includeInReport === false) return "";
+    const resolved = resolveNarrativeForDisplay(narrative, profile.firstName);
+    if (!resolved.headline.trim() && !resolved.summary.trim()) return "";
+
+    const highlightsHtml = resolved.highlights.length
+      ? `<div class="coach-summary-col">
+           <div class="coach-summary-sub">Highlights</div>
+           <ul>${resolved.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+         </div>`
+      : "";
+    const focusHtml = resolved.nextCycleFocus.length
+      ? `<div class="coach-summary-col">
+           <div class="coach-summary-sub">Next-Cycle Focus</div>
+           <ul>${resolved.nextCycleFocus.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+         </div>`
+      : "";
+    const colsHtml =
+      highlightsHtml || focusHtml
+        ? `<div class="coach-summary-cols">${highlightsHtml}${focusHtml}</div>`
+        : "";
+
+    return `<div class="section coach-summary">
+      <h2>Coach Summary</h2>
+      ${resolved.headline ? `<div class="coach-summary-headline">${escapeHtml(resolved.headline)}</div>` : ""}
+      ${resolved.summary ? `<p class="coach-summary-body">${escapeHtml(resolved.summary)}</p>` : ""}
+      ${colsHtml}
+    </div>`;
+  })();
+
   return `<!doctype html>
 <html>
   <head>
@@ -423,6 +461,15 @@ export function buildAthleteReportHtml(input: AthleteReportInput): string {
       table.kv th { background: #f8fafc; font-weight: 600; text-align: left; min-width: 90px; }
       .meta { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0 14px 0; font-size: 12px; color: #4b5563; }
       .section { margin-bottom: 16px; }
+      .coach-summary { border: 1px solid #d1d5db; border-left: 4px solid #7a0f18; border-radius: 6px; padding: 10px 14px; background: #fafafa; page-break-inside: avoid; }
+      .coach-summary h2 { margin-top: 0; border-bottom: none; padding-bottom: 0; color: #7a0f18; }
+      .coach-summary-headline { font-size: 15px; font-weight: 700; color: #111827; margin: 4px 0 6px 0; }
+      .coach-summary-body { font-size: 12.5px; line-height: 1.45; color: #1f2937; margin: 0 0 8px 0; }
+      .coach-summary-cols { display: flex; gap: 18px; margin-top: 6px; }
+      .coach-summary-col { flex: 1 1 0; }
+      .coach-summary-sub { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #4b5563; margin-bottom: 4px; }
+      .coach-summary ul { margin: 0; padding-left: 16px; font-size: 12px; color: #1f2937; line-height: 1.4; }
+      .coach-summary li { margin-bottom: 2px; }
       .charts { display: flex; gap: 8px; margin-top: 6px; }
       .lift-chart { flex: 1 1 0; border: 1px solid #d1d5db; border-radius: 6px; padding: 6px 8px; background: #fafafa; }
       .lift-chart--empty { background: #f9fafb; }
@@ -449,6 +496,8 @@ export function buildAthleteReportHtml(input: AthleteReportInput): string {
     </div>
 
     ${identityHtml ? `<div class="section">${identityHtml}</div>` : ""}
+
+    ${coachSummaryHtml}
 
     <div class="section">
       <h2>Starting Point</h2>
@@ -515,24 +564,32 @@ export async function loadAthleteAttendance(
 }
 
 /**
- * Full pipeline: fetch profile + sessions + attendance + settings, build the
- * HTML, and trigger the print dialog. Used by surfaces that don't already
+ * Full pipeline: fetch profile + sessions + attendance + settings + saved coach note,
+ * build the HTML, and trigger the print dialog. Used by surfaces that don't already
  * have the data loaded (e.g. ActiveAthleteBanner).
  */
 export async function generateAthleteReport(args: {
   uid: string;
   team?: Team | null;
+  noteKey?: string;
 }): Promise<void> {
   const profile = await loadProfileRemote(args.uid);
   if (!profile) throw new Error("Athlete profile not found.");
   const team = (args.team || profile.team) as Team | undefined;
-  const [sessions, attendance, settings] = await Promise.all([
+  const [sessions, attendance, settings, narrative] = await Promise.all([
     fetchAthleteSessions(args.uid, 500, team).catch(() => []),
     team ? loadAthleteAttendance(team, args.uid) : Promise.resolve(null),
     team
       ? loadReportSettings(team).catch(() => defaultReportSettings(team))
       : Promise.resolve(defaultReportSettings()),
+    loadAthleteReportNote(args.uid, args.noteKey ?? "all").catch(() => null),
   ]);
-  const html = buildAthleteReportHtml({ profile, sessions, attendance, settings });
+  const html = buildAthleteReportHtml({
+    profile,
+    sessions,
+    attendance,
+    settings,
+    narrative,
+  });
   await printHtmlInIframe(html);
 }

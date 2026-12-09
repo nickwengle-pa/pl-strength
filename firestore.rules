@@ -149,6 +149,17 @@ service cloud.firestore {
       allow read, write: if isSignedIn() && (request.auth.uid == uid || isCoach() || isAdmin());
     }
 
+    // Coach-only report card narratives (AI-drafted and/or coach-edited).
+    // Athletes cannot read unpublished drafts or modify coach commentary.
+    match /athletes/{uid}/reportNotes/{noteId} {
+      allow read, create, update, delete: if isCoach() || isAdmin();
+    }
+
+    // Per-coach daily AI usage counters. Server only (Cloud Functions Admin SDK).
+    match /aiUsage/{docId} {
+      allow read, write: if false;
+    }
+
     // ---- Seasons ----
     //
     // Once a team has started a season, its attendance sheet carries a

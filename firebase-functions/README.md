@@ -154,3 +154,44 @@ cd tests && npm install && npm test
 
 Runs the rules and this function on local emulators under a `demo-` project,
 which cannot reach live Firebase. Needs Java 11+.
+
+---
+
+# Cloud Function: AI Athlete Report Card Narrative (`generateAthleteReportNarrative`)
+
+Drafts a concise, coach-editable summary + highlights + next-cycle focus for an
+athlete's PDF report card using **Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`)**.
+
+- **Hard-capped \$5 budget**: Designed for a \$5 prepaid Anthropic credit balance
+  with **auto-reload turned OFF** (when credits hit \$0, calls stop with a clear
+  message — zero surprise bills). At \$0.10/1M input and \$0.50/1M output tokens,
+  \$5 covers ~25,000+ report drafts.
+- **Privacy (FERPA-conscious)**: Student names, emails, UIDs, and passcodes are
+  stripped on the client and allowlisted out on the server. Claude writes with
+  `{{NAME}}` and the browser inserts the athlete's first name locally.
+- **\$0 Cache + Daily Quota**: Results are cached in
+  `athletes/{uid}/reportNotes/{noteKey}` by a SHA-256 hash of the anonymized
+  metrics. Re-opening or re-printing an unchanged athlete costs \$0 and does not
+  count toward the per-coach limit (25 fresh drafts/day/coach in `aiUsage`).
+- **Coach-only**: Requires a verified `coachSignIn` session (`staffSession == 2`
+  and `coach == true` custom claims).
+
+## One-time setup and deploy (live project is `pl-strength`)
+
+```bash
+# 1. Create an API key in the Anthropic Console, load $5 prepaid credits,
+#    and verify Auto-Reload is OFF.
+
+# 2. Save the key in Firebase Secret Manager (never in .env or client code):
+firebase functions:secrets:set ANTHROPIC_API_KEY --project pl-strength
+
+# 3. Deploy the AI function plus updated Firestore & Storage rules:
+firebase deploy --only functions:generateAthleteReportNarrative,firestore:rules,storage --project pl-strength
+```
+
+To test the AI unit suite locally without calling Anthropic or Firebase:
+
+```bash
+node --test tests/aiCoach.unit.test.mjs
+```
+

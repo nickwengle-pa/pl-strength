@@ -12,6 +12,11 @@ const {
   createCoachSignIn,
   createManageStaffCodes,
 } = require("./coachSignIn");
+const {
+  AiCoachError,
+  DEFAULT_MODEL,
+  createGenerateAthleteReportNarrative,
+} = require("./aiCoach");
 
 // Initialize the Admin SDK once per process.
 initializeApp();
@@ -587,6 +592,46 @@ exports.manageStaffCodes = onCall(
         errorDetail: err?.message ?? String(err),
       });
       throw new HttpsError("internal", "Could Not Update Sign-In Codes. Try Again In A Moment.");
+    }
+  }
+);
+
+// AI Athlete Report Card Narrative (Anthropic Claude Haiku 5.5).
+//
+// Set once per project with a $5 prepaid Anthropic API key (auto-reload OFF):
+//   firebase functions:secrets:set ANTHROPIC_API_KEY --project pl-strength
+//   firebase deploy --only functions:generateAthleteReportNarrative --project pl-strength
+const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
+
+const runGenerateAthleteReportNarrative = createGenerateAthleteReportNarrative({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getApiKey: () => ANTHROPIC_API_KEY.value(),
+  model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
+exports.generateAthleteReportNarrative = onCall(
+  {
+    secrets: [ANTHROPIC_API_KEY],
+    maxInstances: 5,
+    timeoutSeconds: 30,
+  },
+  async (request) => {
+    try {
+      return await runGenerateAthleteReportNarrative(request.data, {
+        auth: request.auth,
+      });
+    } catch (err) {
+      if (err instanceof AiCoachError) {
+        throw new HttpsError(err.code, err.message);
+      }
+      functions.logger.error("generateAthleteReportNarrative failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "Could Not Draft AI Summary. Try Again In A Moment.");
     }
   }
 );
