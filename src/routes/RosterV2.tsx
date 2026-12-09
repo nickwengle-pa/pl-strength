@@ -44,6 +44,8 @@ import { ConfirmModal } from "../components/ConfirmModal";
 import SeasonSwitch from "../components/SeasonSwitch";
 import { sinceSeason, useSeasonView } from "../lib/useSeason";
 import AthleteReportNarrativeCard from "../components/AthleteReportNarrativeCard";
+import ProgressionAdvisorCard from "../components/ProgressionAdvisorCard";
+import CoachAssistantDrawer from "../components/CoachAssistantDrawer";
 import type { AthleteReportNarrative } from "../lib/aiReport";
 
 // Teams an athlete graduated from or left (moving up to varsity is not
@@ -314,6 +316,7 @@ export default function RosterV2() {
   const [attendanceView, setAttendanceView] = useState<"chips" | "calendar">("chips");
   const [exportingReport, setExportingReport] = useState(false);
   const [detailNarrative, setDetailNarrative] = useState<AthleteReportNarrative | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editSessionDraft, setEditSessionDraft] = useState<Partial<SessionRecord>>({});
   const [sessionSaving, setSessionSaving] = useState(false);
@@ -931,6 +934,22 @@ export default function RosterV2() {
     } finally {
       setTmSaving(null);
     }
+  };
+
+  const handleApplySuggestedTm = async (lift: LiftKey, nextValue: number) => {
+    if (!detailProfile || !Number.isFinite(nextValue) || nextValue <= 0) return;
+    const nextTm: NonNullable<Profile["tm"]> = { ...(detailProfile.tm ?? {}), [lift]: nextValue };
+    const updatedProfile: Profile = {
+      ...detailProfile,
+      tm: nextTm,
+    };
+    await saveProfile(updatedProfile, { skipLocal: true, requireRemote: true });
+    setDetailProfile(updatedProfile);
+    setTmDraft((prev) => ({ ...prev, [lift]: String(nextValue) }));
+    setFlash({
+      kind: "success",
+      text: `${lift.charAt(0).toUpperCase() + lift.slice(1)} Training Max updated to ${nextValue} ${detailProfile.unit ?? "lb"}.`,
+    });
   };
 
   const handleEditSession = (session: SessionRecord) => {
@@ -2251,15 +2270,24 @@ export default function RosterV2() {
           )}
 
           {isCoach && detailProfile && (
-            <AthleteReportNarrativeCard
-              profile={detailProfile}
-              sessions={shownDetailSessions}
-              attendance={detailAttendance}
-              team={detailDisplayTeam}
-              seasonKey={detailSinceMs != null && detailSeason ? detailSeason.seasonId : "all"}
-              seasonLabel={detailSinceMs != null && detailSeason ? detailSeason.label : "All Time"}
-              onNarrativeChange={setDetailNarrative}
-            />
+            <div className="space-y-4">
+              <ProgressionAdvisorCard
+                profile={detailProfile}
+                sessions={detailSessions}
+                attendance={detailAttendance}
+                team={detailDisplayTeam}
+                onApplySuggestedTm={handleApplySuggestedTm}
+              />
+              <AthleteReportNarrativeCard
+                profile={detailProfile}
+                sessions={shownDetailSessions}
+                attendance={detailAttendance}
+                team={detailDisplayTeam}
+                seasonKey={detailSinceMs != null && detailSeason ? detailSeason.seasonId : "all"}
+                seasonLabel={detailSinceMs != null && detailSeason ? detailSeason.label : "All Time"}
+                onNarrativeChange={setDetailNarrative}
+              />
+            </div>
           )}
 
           <div className="space-y-3 mt-4">
@@ -2531,14 +2559,26 @@ export default function RosterV2() {
         />
 
         {/* Page header */}
-        <div className="flex items-center gap-3 pb-2">
-          <div className="h-px w-8 bg-v2-info-600" />
-          <h1 className="font-v2-heading text-v2-2xl font-semibold text-v2-ink-50 uppercase tracking-[0.08em]">
-            Roster
-          </h1>
-          <span className="font-v2-heading text-v2-xs uppercase tracking-[0.22em] text-v2-ink-500">
-            Coach Tools
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+          <div className="flex items-center gap-3">
+            <div className="h-px w-8 bg-v2-info-600" />
+            <h1 className="font-v2-heading text-v2-2xl font-semibold text-v2-ink-50 uppercase tracking-[0.08em]">
+              Roster
+            </h1>
+            <span className="font-v2-heading text-v2-xs uppercase tracking-[0.22em] text-v2-ink-500">
+              Coach Tools
+            </span>
+          </div>
+          {isCoach && (
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              className="inline-flex items-center gap-2 rounded-v2-sm border border-v2-accent-600/60 bg-v2-accent-700/20 px-3.5 py-1.5 font-v2-heading text-v2-xs font-semibold uppercase tracking-[0.16em] text-v2-accent-200 hover:bg-v2-accent-700/35"
+            >
+              <span className="inline-block h-2 w-2 rounded-full bg-v2-accent-400" />
+              Ask AI Coach
+            </button>
+          )}
         </div>
 
         {flash && (
@@ -3456,6 +3496,20 @@ export default function RosterV2() {
           onCancel={() => setTeamStatusConfirm(null)}
           variant="warning"
         />
+
+        {isCoach && (
+          <CoachAssistantDrawer
+            isOpen={assistantOpen}
+            onClose={() => setAssistantOpen(false)}
+            rosterRows={filteredAthleteRows}
+            team={(activeTeamSelection || (adminAthleteFilter !== "all" ? adminAthleteFilter : null)) as Team | null}
+            seasonLabel={detailSeason?.label ?? "Current View"}
+            onSelectAthleteUid={(uid) => {
+              setSelectedUid(uid);
+              setDetailModalOpen(true);
+            }}
+          />
+        )}
       </div>
     </div>
   );

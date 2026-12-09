@@ -155,7 +155,13 @@ service cloud.firestore {
       allow read, create, update, delete: if isCoach() || isAdmin();
     }
 
-    // Per-coach daily AI usage counters. Server only (Cloud Functions Admin SDK).
+    // Cached AI progression/deload insights written by Cloud Functions.
+    match /athletes/{uid}/aiInsights/{insightId} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isCoach() || isAdmin());
+      allow create, update, delete: if isCoach() || isAdmin();
+    }
+
+    // Per-user daily AI usage counters. Server only (Cloud Functions Admin SDK).
     match /aiUsage/{docId} {
       allow read, write: if false;
     }

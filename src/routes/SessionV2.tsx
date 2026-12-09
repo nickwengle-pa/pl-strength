@@ -27,6 +27,7 @@ import { PlateCalculatorDisplay } from "../components/PlateMath";
 import { useDevice } from "../lib/device";
 import { useAuth } from "../lib/auth";
 import { useToast } from "../context/ToastContext";
+import SessionAiHelper from "../components/SessionAiHelper";
 
 type Lift = "bench" | "squat" | "deadlift";
 type Week = 1 | 2 | 3;
@@ -699,6 +700,18 @@ export default function SessionV2() {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const handleApplyParsedLog = (parsed: { lift?: Lift; amrapReps?: number; note?: string }) => {
+    if (parsed.lift && parsed.lift !== lift) {
+      setLift(parsed.lift);
+    }
+    if (typeof parsed.amrapReps === "number" && Number.isFinite(parsed.amrapReps)) {
+      setAmrapReps(Math.max(0, Math.floor(parsed.amrapReps)));
+    }
+    if (parsed.note) {
+      setNote(parsed.note);
+    }
+  };
+
   const allSets = [...warm.map((s, i) => ({ ...s, phase: 'warm' as const, index: i })),
                    ...work.map((s, i) => ({ ...s, phase: 'work' as const, index: i }))];
 
@@ -1005,6 +1018,17 @@ export default function SessionV2() {
                   {saving ? "Saving..." : amrapReps > 0 ? "Save Session" : "Add Reps ↑"}
                 </button>
               )}
+
+              <div className="pt-1">
+                <SessionAiHelper
+                  lift={lift}
+                  week={week}
+                  unit={unit}
+                  tm={tm}
+                  plannedAmrapWeight={lastWorkWeight || null}
+                  onApplyParsedLog={handleApplyParsedLog}
+                />
+              </div>
             </>
           )}
         </div>
@@ -1808,6 +1832,15 @@ export default function SessionV2() {
           </div>
         )}
       </div>
+
+      <SessionAiHelper
+        lift={lift}
+        week={week}
+        unit={unit}
+        tm={tm}
+        plannedAmrapWeight={lastWorkWeight || null}
+        onApplyParsedLog={handleApplyParsedLog}
+      />
 
       {!isMobileDevice && (
         <CoachTips

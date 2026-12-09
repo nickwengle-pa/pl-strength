@@ -274,4 +274,19 @@ describe("what still has to work", () => {
       })
     );
   });
+
+  test("athletes can read their own aiInsights but only coaches/admins can write them", async () => {
+    await assertSucceeds(
+      setDoc(doc(asCoach(), "athletes/kid/aiInsights/progression"), {
+        overallStatus: "progressing",
+      })
+    );
+    await assertSucceeds(getDoc(doc(as("kid"), "athletes/kid/aiInsights/progression")));
+    await assertFails(getDoc(doc(as("other-kid"), "athletes/kid/aiInsights/progression")));
+    await assertFails(
+      setDoc(doc(as("kid"), "athletes/kid/aiInsights/progression"), {
+        overallStatus: "forged",
+      })
+    );
+  });
 });

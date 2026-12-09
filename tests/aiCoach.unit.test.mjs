@@ -16,8 +16,13 @@ const {
   DEFAULT_MODEL,
   AiCoachError,
   buildAnthropicRequestBody,
+  computeDeterministicProgression,
+  createAdviseAthleteProgression,
+  createAskRosterAssistant,
+  createAthleteSessionHelper,
   createGenerateAthleteReportNarrative,
   sanitizeMetrics,
+  sanitizeRosterSnapshot,
 } = require("../firebase-functions/aiCoach.js");
 const { STAFF_SESSION_CLAIM, STAFF_SESSION_VERSION } = require("../firebase-functions/coachSignIn.js");
 
@@ -328,7 +333,7 @@ describe("generateAthleteReportNarrative auth, caching, quotas, and errors", () 
           { athleteUid: "athlete-3", noteKey: "all", metrics: sampleMetrics },
           { auth: coachAuthContext("coach-1") }
         ),
-      { code: "resource-exhausted", message: /Daily AI draft limit reached/i }
+      { code: "resource-exhausted", message: /Daily AI limit reached/i }
     );
   });
 
@@ -374,3 +379,281 @@ describe("generateAthleteReportNarrative auth, caching, quotas, and errors", () 
     );
   });
 });
+
+describe("adviseAthleteProgression (deterministic 5/3/1 math + AI caching)", () => {
+  const progressionMetrics = {
+    unit: "lb",
+    teamLabel: "Football - Varsity",
+    lifts: {
+      bench: {
+        currentTm: 185,
+        currentWeek: 3,
+        currentCycle: 2,
+        recentSessions: [
+          { week: 3, cycle: 2, tm: 185, amrapWeight: 175, amrapReps: 4, est1rm: 198.3, pr: true, daysAgo: 2 },
+          { week: 2, cycle: 2, tm: 185, amrapWeight: 165, amrapReps: 5, est1rm: 192.5, pr: false, daysAgo: 9 },
+        ],
+      },
+      squat: {
+        currentTm: 275,
+        currentWeek: 2,
+        currentCycle: 2,
+        recentSessions: [
+          { week: 2, cycle: 2, tm: 275, amrapWeight: 250, amrapReps: 1, est1rm: 258.3, pr: false, daysAgo: 1 },
+          { week: 1, cycle: 2, tm: 275, amrapWeight: 235, amrapReps: 3, est1rm: 258.5, pr: false, daysAgo: 8 },
+        ],
+      },
+      deadlift: {
+        currentTm: 315,
+        currentWeek: 1,
+        currentCycle: 1,
+        recentSessions: [],
+      },
+    },
+    accessories: ["Bench: Skull Crushers (5 x 10-20)"],
+  };
+
+  test("computeDeterministicProgression increases strong lifts, deloads repeated misses, and builds baseline", () => {
+    const res = computeDeterministicProgression(progressionMetrics);
+    assert.equal(res.overallStatus, "deload_recommended");
+    assert.equal(res.lifts.bench.action, "increase");
+    assert.equal(res.lifts.bench.suggestedTm, 190);
+    assert.equal(res.lifts.bench.delta, 5);
+    assert.equal(res.lifts.squat.action, "deload");
+    assert.equal(res.lifts.squat.suggestedTm, 250); // round(275 * 0.9 = 247.5, 5) => 250
+    assert.equal(res.lifts.squat.delta, -25);
+    assert.equal(res.lifts.deadlift.action, "build_baseline");
+  });
+
+  test("allows coach or self, blocks other athletes, and caches progression advice", async () => {
+    const db = makeFakeDb();
+    const auth = makeFakeAuth({
+      "coach-1": { displayName: "Coach Engle", customClaims: { coach: true } },
+    });
+    let calls = 0;
+    const run = createAdviseAthleteProgression({
+      auth,
+      db,
+      FieldValue,
+      getApiKey: () => "sk-ant-test",
+      fetchImpl: async () => {
+        calls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  summary: "Bench is progressing cleanly while squat shows fatigue across two missed AMRAPs.",
+                  liftNotes: {
+                    bench: "Strong 4-rep Week 3 AMRAP supports +5 lb.",
+                    squat: "Reset TM 10% to rebuild bar speed.",
+                    deadlift: "Log two cycles before raising TM.",
+                  },
+                  accessoryCue: "Focus on Skull Crushers and crisp depth on squat warmups.",
+                }),
+              },
+            ],
+          }),
+        };
+      },
+    });
+
+    // Another athlete cannot query someone else's progression.
+    await assert.rejects(
+      () =>
+        run(
+          { athleteUid: "kid-1", metrics: progressionMetrics },
+          { auth: { uid: "kid-2", token: { firebase: { sign_in_provider: "password" } } } }
+        ),
+      { code: "permission-denied" }
+    );
+
+    // Coach gets fresh AI result + deterministic TMs.
+    const first = await run(
+      { athleteUid: "kid-1", metrics: progressionMetrics },
+      { auth: coachAuthContext("coach-1") }
+    );
+    assert.equal(first.cached, false);
+    assert.equal(first.advice.lifts.bench.suggestedTm, 190);
+    assert.equal(first.advice.lifts.squat.suggestedTm, 250);
+    assert.equal(calls, 1);
+
+    // Athlete checking their own hits the $0 cache.
+    const second = await run(
+      { athleteUid: "kid-1", metrics: progressionMetrics },
+      { auth: { uid: "kid-1", token: { firebase: { sign_in_provider: "password" } } } }
+    );
+    assert.equal(second.cached, true);
+    assert.equal(calls, 1);
+  });
+});
+
+describe("askRosterAssistant (coach-only, anonymous alias enforcement)", () => {
+  test("sanitizeRosterSnapshot strips PII and preserves only aliases and metrics", () => {
+    const snap = sanitizeRosterSnapshot({
+      teamLabel: "Football - Varsity",
+      seasonLabel: "Fall 2026",
+      athletes: [
+        {
+          alias: "A01",
+          firstName: "Marcus",
+          lastName: "Johnson",
+          uid: "uid-secret",
+          squatBest1rm: 335,
+          attLast6: 4,
+          attLast6Total: 6,
+        },
+      ],
+    });
+    const text = JSON.stringify(snap);
+    assert.equal(text.includes("Marcus"), false);
+    assert.equal(text.includes("Johnson"), false);
+    assert.equal(text.includes("uid-secret"), false);
+    assert.equal(snap.athletes[0].alias, "A01");
+    assert.equal(snap.athletes[0].squatBest1rm, 335);
+  });
+
+  test("rejects athletes and returns alias-validated coach response", async () => {
+    const db = makeFakeDb();
+    const auth = makeFakeAuth({
+      "coach-1": { displayName: "Coach Engle", customClaims: { coach: true } },
+    });
+    const run = createAskRosterAssistant({
+      auth,
+      db,
+      FieldValue,
+      getApiKey: () => "sk-ant-test",
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          stop_reason: "end_turn",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                answer: "{{A01}} missed 2 of the last 6 sessions.",
+                bullets: ["{{A01}}: 4/6 recent sessions (67% overall)"],
+                referencedAliases: ["A01", "A99"],
+                draftMessage: "",
+              }),
+            },
+          ],
+        }),
+      }),
+    });
+
+    const snapshot = {
+      teamLabel: "Football - Varsity",
+      seasonLabel: "Fall 2026",
+      athletes: [{ alias: "A01", attLast6: 4, attLast6Total: 6, attPct: 67 }],
+    };
+
+    await assert.rejects(
+      () =>
+        run(
+          { question: "Who missed sessions?", snapshot },
+          { auth: { uid: "kid-1", token: { firebase: { sign_in_provider: "password" } } } }
+        ),
+      { code: "permission-denied" }
+    );
+
+    const res = await run(
+      { question: "Who missed sessions?", snapshot },
+      { auth: coachAuthContext("coach-1") }
+    );
+    assert.deepEqual(res.result.referencedAliases, ["A01"]); // A99 filtered out
+    assert.equal(res.result.answer.includes("{{A01}}"), true);
+  });
+});
+
+describe("athleteSessionHelper (voice/quick-text parse + 5/3/1 Q&A + athlete daily cap)", () => {
+  test("parses quick workout logs, answers 5/3/1 Q&A, and enforces athlete daily cap", async () => {
+    const db = makeFakeDb();
+    const auth = makeFakeAuth({});
+    let replyMode = "parse";
+    const run = createAthleteSessionHelper({
+      auth,
+      db,
+      FieldValue,
+      getApiKey: () => "sk-ant-test",
+      dailyLimitPerAthlete: 2,
+      now: () => Date.UTC(2026, 11, 9, 18, 0, 0),
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          stop_reason: "end_turn",
+          content: [
+            {
+              type: "text",
+              text:
+                replyMode === "parse"
+                  ? JSON.stringify({
+                      lift: "bench",
+                      amrapReps: 7,
+                      note: "Felt strong, smooth bar speed",
+                      confidence: "high",
+                      summary: "Bench Press AMRAP: 7 reps.",
+                    })
+                  : JSON.stringify({
+                      answer: "On Week 3 (5/3/1), aim for at least 1 strong rep on your 95% AMRAP set and leave 1-2 clean reps in reserve.",
+                      keyTakeaway: "Hit at least 1 crisp rep and protect form.",
+                      offTopic: false,
+                    }),
+            },
+          ],
+        }),
+      }),
+    });
+
+    const athleteAuth = {
+      uid: "kid-1",
+      token: { firebase: { sign_in_provider: "password" } },
+    };
+
+    const parsed = await run(
+      {
+        mode: "parse_log",
+        text: "Hit 185 for 7 on bench, felt strong",
+        currentLift: "bench",
+        currentWeek: 1,
+        unit: "lb",
+        plannedAmrapWeight: 185,
+      },
+      { auth: athleteAuth }
+    );
+    assert.equal(parsed.parsed.lift, "bench");
+    assert.equal(parsed.parsed.amrapReps, 7);
+    assert.equal(parsed.remainingToday, 1);
+
+    replyMode = "qa";
+    const qa = await run(
+      {
+        mode: "ask_program",
+        question: "How many reps on Week 3 AMRAP?",
+        currentLift: "bench",
+        currentWeek: 3,
+        unit: "lb",
+      },
+      { auth: athleteAuth }
+    );
+    assert.equal(qa.reply.offTopic, false);
+    assert.equal(qa.remainingToday, 0);
+
+    // Third call hits athlete daily cap.
+    await assert.rejects(
+      () =>
+        run(
+          { mode: "ask_program", question: "One more question" },
+          { auth: athleteAuth }
+        ),
+      { code: "resource-exhausted" }
+    );
+  });
+});
+

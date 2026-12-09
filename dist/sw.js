@@ -1,4 +1,4 @@
-const CACHE_NAME = "pl-strength-v3.0.10";
+const CACHE_NAME = "pl-strength-v3.0.11";
 const PRECACHE_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 // Broadcast channel for communicating with the app

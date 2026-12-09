@@ -15,6 +15,9 @@ const {
 const {
   AiCoachError,
   DEFAULT_MODEL,
+  createAdviseAthleteProgression,
+  createAskRosterAssistant,
+  createAthleteSessionHelper,
   createGenerateAthleteReportNarrative,
 } = require("./aiCoach");
 
@@ -632,6 +635,105 @@ exports.generateAthleteReportNarrative = onCall(
         errorDetail: err?.message ?? String(err),
       });
       throw new HttpsError("internal", "Could Not Draft AI Summary. Try Again In A Moment.");
+    }
+  }
+);
+
+const runAdviseAthleteProgression = createAdviseAthleteProgression({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getApiKey: () => ANTHROPIC_API_KEY.value(),
+  model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
+exports.adviseAthleteProgression = onCall(
+  {
+    secrets: [ANTHROPIC_API_KEY],
+    maxInstances: 5,
+    timeoutSeconds: 30,
+  },
+  async (request) => {
+    try {
+      return await runAdviseAthleteProgression(request.data, {
+        auth: request.auth,
+      });
+    } catch (err) {
+      if (err instanceof AiCoachError) {
+        throw new HttpsError(err.code, err.message);
+      }
+      functions.logger.error("adviseAthleteProgression failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "Could Not Analyze Progression. Try Again In A Moment.");
+    }
+  }
+);
+
+const runAskRosterAssistant = createAskRosterAssistant({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getApiKey: () => ANTHROPIC_API_KEY.value(),
+  model: process.env.ANTHROPIC_COACH_MODEL || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
+exports.askRosterAssistant = onCall(
+  {
+    secrets: [ANTHROPIC_API_KEY],
+    maxInstances: 5,
+    timeoutSeconds: 45,
+  },
+  async (request) => {
+    try {
+      return await runAskRosterAssistant(request.data, {
+        auth: request.auth,
+      });
+    } catch (err) {
+      if (err instanceof AiCoachError) {
+        throw new HttpsError(err.code, err.message);
+      }
+      functions.logger.error("askRosterAssistant failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "Could Not Answer Roster Question. Try Again In A Moment.");
+    }
+  }
+);
+
+const runAthleteSessionHelper = createAthleteSessionHelper({
+  auth: getAuth(),
+  db: getFirestore(),
+  FieldValue,
+  getApiKey: () => ANTHROPIC_API_KEY.value(),
+  model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+  warn: (message, details) => functions.logger.warn(message, details || {}),
+});
+
+exports.athleteSessionHelper = onCall(
+  {
+    secrets: [ANTHROPIC_API_KEY],
+    maxInstances: 10,
+    timeoutSeconds: 25,
+  },
+  async (request) => {
+    try {
+      return await runAthleteSessionHelper(request.data, {
+        auth: request.auth,
+      });
+    } catch (err) {
+      if (err instanceof AiCoachError) {
+        throw new HttpsError(err.code, err.message);
+      }
+      functions.logger.error("athleteSessionHelper failed", {
+        errorCode: err?.code ?? null,
+        errorDetail: err?.message ?? String(err),
+      });
+      throw new HttpsError("internal", "AI Helper Is Temporarily Unavailable. Try Again Shortly.");
     }
   }
 );
