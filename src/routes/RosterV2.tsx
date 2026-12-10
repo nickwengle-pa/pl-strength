@@ -45,8 +45,7 @@ import SeasonSwitch from "../components/SeasonSwitch";
 import { sinceSeason, useSeasonView } from "../lib/useSeason";
 import AthleteReportNarrativeCard from "../components/AthleteReportNarrativeCard";
 import ProgressionAdvisorCard from "../components/ProgressionAdvisorCard";
-import CoachAssistantDrawer from "../components/CoachAssistantDrawer";
-import type { AthleteReportNarrative } from "../lib/aiReport";
+import { loadAthleteReportNote, type AthleteReportNarrative } from "../lib/aiReport";
 
 import {
   AttendanceCalendar,
@@ -118,8 +117,12 @@ export default function RosterV2() {
   const [detailAttendance, setDetailAttendance] = useState<{ present: number; total: number; dates: { date: string; present: boolean }[] } | null>(null);
   const [attendanceView, setAttendanceView] = useState<"chips" | "calendar">("chips");
   const [exportingReport, setExportingReport] = useState(false);
-  const [detailNarrative, setDetailNarrative] = useState<AthleteReportNarrative | null>(null);
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [detailNarrative, setDetailNarrative] = useState<AthleteReportNarrative | null | undefined>(
+    undefined
+  );
+  const [detailTab, setDetailTab] = useState<"overview" | "lifts" | "report" | "sessions">(
+    "overview"
+  );
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editSessionDraft, setEditSessionDraft] = useState<Partial<SessionRecord>>({});
   const [sessionSaving, setSessionSaving] = useState(false);
@@ -344,10 +347,17 @@ export default function RosterV2() {
     if (!openUid) return;
     if (!rows.some((r) => r.uid === openUid)) return;
     setSelectedUid(openUid);
+    setDetailModalOpen(true);
+    setDetailTab("overview");
     const next = new URLSearchParams(searchParams);
     next.delete("openUid");
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, rows]);
+
+  useEffect(() => {
+    setDetailTab("overview");
+    setDetailNarrative(undefined);
+  }, [selectedUid]);
 
   // Load activity data for athletes
   useEffect(() => {
@@ -1369,17 +1379,23 @@ export default function RosterV2() {
   const handleExportAthleteReport = async () => {
     if (!detailProfile || exportingReport) return;
     const team = detailDisplayTeam;
+    const noteKey = detailSinceMs != null && detailSeason ? detailSeason.seasonId : "all";
     setExportingReport(true);
     try {
-      const settings = team
-        ? await loadReportSettings(team).catch(() => defaultReportSettings(team))
-        : defaultReportSettings();
+      const [settings, resolvedNarrative] = await Promise.all([
+        team
+          ? loadReportSettings(team).catch(() => defaultReportSettings(team))
+          : Promise.resolve(defaultReportSettings()),
+        detailNarrative !== undefined
+          ? Promise.resolve(detailNarrative)
+          : loadAthleteReportNote(detailProfile.uid, noteKey).catch(() => null),
+      ]);
       const html = buildAthleteReportHtml({
         profile: detailProfile,
         sessions: shownDetailSessions,
         attendance: detailAttendance,
         settings,
-        narrative: detailNarrative,
+        narrative: resolvedNarrative,
       });
       await printHtmlInIframe(html);
     } catch (err: any) {
@@ -1479,7 +1495,40 @@ export default function RosterV2() {
             </span>
           </div>
 
-          {/* On the team, or graduated / left: hide and restore */}
+          {/* Athlete Review Tabs */}
+          <div className="mt-4 flex flex-wrap items-center gap-1 border-b border-v2-surface-800">
+            {(
+              [
+                { id: "overview" as const, label: "Overview" },
+                { id: "lifts" as const, label: "Lifts & Progression" },
+                ...(isCoach ? [{ id: "report" as const, label: "Report Card" }] : []),
+                {
+                  id: "sessions" as const,
+                  label: `Sessions (${shownDetailSessions.length})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = detailTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDetailTab(tab.id)}
+                  className={`min-h-[38px] px-3.5 py-2 font-v2-heading text-v2-xs font-semibold uppercase tracking-[0.16em] border-b-2 transition-colors ${
+                    active
+                      ? "border-v2-info-500 text-v2-ink-50 bg-v2-surface-800/40"
+                      : "border-transparent text-v2-ink-400 hover:text-v2-ink-100 hover:bg-v2-surface-800/20"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {detailTab === "overview" && (
+            <>
+              {/* On the team, or graduated / left: hide and restore */}
           {(isCoach || isAdminUser) && selectedRow && !isCoachRow(selectedRow) && (() => {
             const name =
               `${detailProfile.firstName ?? ""} ${detailProfile.lastName ?? ""}`.trim() || "This athlete";
@@ -1841,8 +1890,12 @@ export default function RosterV2() {
               )}
             </div>
           )}
+            </>
+          )}
 
-          <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4 mt-4">
+          {detailTab === "lifts" && (
+            <div className="space-y-4 mt-4">
+          <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4">
             <div className="flex flex-col gap-1 mb-4 sm:flex-row sm:items-center sm:justify-between">
               <V2SectionLabel>Lift Summary &amp; Quick Edit</V2SectionLabel>
               <div className="text-v2-xs text-v2-ink-400 font-v2-body">
@@ -1988,8 +2041,18 @@ export default function RosterV2() {
             </div>
           </div>
 
+          {isCoach && detailProfile && (
+            <ProgressionAdvisorCard
+              profile={detailProfile}
+              sessions={detailSessions}
+              attendance={detailAttendance}
+              team={detailDisplayTeam}
+              onApplySuggestedTm={handleApplySuggestedTm}
+            />
+          )}
+
           {isCoach && (
-            <div className="rounded-v2-md border border-v2-info-600/40 bg-v2-surface-900 p-4 mt-4">
+            <div className="rounded-v2-md border border-v2-info-600/40 bg-v2-surface-900 p-4">
               <div className="flex items-center justify-between mb-3">
                 <V2SectionLabel>Log Session For Athlete</V2SectionLabel>
                 <button
@@ -2071,16 +2134,49 @@ export default function RosterV2() {
               )}
             </div>
           )}
+            </div>
+          )}
 
-          {isCoach && detailProfile && (
-            <div className="space-y-4">
-              <ProgressionAdvisorCard
-                profile={detailProfile}
-                sessions={detailSessions}
-                attendance={detailAttendance}
-                team={detailDisplayTeam}
-                onApplySuggestedTm={handleApplySuggestedTm}
-              />
+          {isCoach && detailProfile && detailTab === "report" && (
+            <div className="space-y-4 mt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-v2-md border border-v2-surface-800 bg-v2-surface-950/70 px-4 py-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <V2SectionLabel>Printable Athlete Report Card</V2SectionLabel>
+                    <span
+                      className={`rounded-v2-sm border px-2 py-0.5 font-v2-heading text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                        detailNarrative && detailNarrative.includeInReport !== false
+                          ? "border-v2-success-600/40 bg-v2-success-600/10 text-v2-success-300"
+                          : "border-v2-surface-700 bg-v2-surface-900 text-v2-ink-400"
+                      }`}
+                    >
+                      {detailNarrative && detailNarrative.includeInReport !== false
+                        ? "Coach Summary Included"
+                        : "Metrics & Charts Only"}
+                    </span>
+                  </div>
+                  <p className="font-v2-body text-v2-xs text-v2-ink-400">
+                    Generates a branded PDF with est. 1RM progress charts, PRs, attendance, and your
+                    optional Coach Summary below.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <SeasonSwitch
+                    season={detailSeason}
+                    view={detailSeasonView}
+                    onChange={setDetailSeasonView}
+                  />
+                  <button
+                    type="button"
+                    className={v2BtnPrimaryClass}
+                    onClick={handleExportAthleteReport}
+                    disabled={exportingReport}
+                  >
+                    {exportingReport ? "Opening PDF…" : "Print / Export PDF"}
+                  </button>
+                </div>
+              </div>
+
               <AthleteReportNarrativeCard
                 profile={detailProfile}
                 sessions={shownDetailSessions}
@@ -2093,6 +2189,7 @@ export default function RosterV2() {
             </div>
           )}
 
+          {detailTab === "sessions" && (
           <div className="space-y-3 mt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <V2SectionLabel>Sessions</V2SectionLabel>
@@ -2322,6 +2419,7 @@ export default function RosterV2() {
               </div>
             )}
           </div>
+          )}
         </>
       )}
     </>
@@ -2372,16 +2470,6 @@ export default function RosterV2() {
               Coach Tools
             </span>
           </div>
-          {isCoach && (
-            <button
-              type="button"
-              onClick={() => setAssistantOpen(true)}
-              className="inline-flex items-center gap-2 rounded-v2-sm border border-v2-accent-600/60 bg-v2-accent-700/20 px-3.5 py-1.5 font-v2-heading text-v2-xs font-semibold uppercase tracking-[0.16em] text-v2-accent-200 hover:bg-v2-accent-700/35"
-            >
-              <span className="inline-block h-2 w-2 rounded-full bg-v2-accent-400" />
-              Ask AI Coach
-            </button>
-          )}
         </div>
 
         {flash && (
@@ -3208,7 +3296,7 @@ export default function RosterV2() {
           )}
         </div>
 
-        {selectedUid && (
+        {selectedUid && !detailModalOpen && (
           <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1 p-4 lg:p-5 space-y-4">
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               {detailHeader}
@@ -3299,20 +3387,6 @@ export default function RosterV2() {
           onCancel={() => setTeamStatusConfirm(null)}
           variant="warning"
         />
-
-        {isCoach && (
-          <CoachAssistantDrawer
-            isOpen={assistantOpen}
-            onClose={() => setAssistantOpen(false)}
-            rosterRows={filteredAthleteRows}
-            team={(activeTeamSelection || (adminAthleteFilter !== "all" ? adminAthleteFilter : null)) as Team | null}
-            seasonLabel={detailSeason?.label ?? "Current View"}
-            onSelectAthleteUid={(uid) => {
-              setSelectedUid(uid);
-              setDetailModalOpen(true);
-            }}
-          />
-        )}
       </div>
     </div>
   );

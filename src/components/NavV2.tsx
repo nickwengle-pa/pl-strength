@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   formatTeamLabel,
   getStoredTeamSelection,
@@ -27,6 +27,7 @@ import {
   saveReportSettings,
   uploadReportLogo,
   deleteReportLogo,
+  TEAM_DEFINITIONS,
   type Team,
   type CustomQuote,
   type FeaturedQuote,
@@ -41,6 +42,9 @@ import {
 import { useAuth } from "../lib/auth";
 import { useDevice } from "../lib/device";
 import { ConfirmModal } from "./ConfirmModal";
+
+const CoachAssistantDrawer = lazy(() => import("./CoachAssistantDrawer"));
+const ALL_NAV_TEAM_IDS: Team[] = TEAM_DEFINITIONS.map((d) => d.id);
 
 type Status = "checking" | "connected" | "offline" | "syncing";
 type Theme = "light" | "dark";
@@ -118,18 +122,26 @@ const IconStar = ({ className = "w-5 h-5" }: { className?: string }) => (
     <path d="M12 2l2.9 6.9 7.5.6-5.7 4.9 1.8 7.3L12 17.8 5.5 21.7l1.8-7.3L1.6 9.5l7.5-.6L12 2z" />
   </svg>
 );
+const IconSparkle = ({ className = "w-4 h-4" }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" className={`${className} fill-none stroke-current`} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+    <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
+  </svg>
+);
 
 export default function NavV2() {
   const { user, signOut } = useAuth();
   const device = useDevice();
   const [deleteQuoteConfirm, setDeleteQuoteConfirm] = useState<string | null>(null);
   const location = useLocation();
+  const navigate = useNavigate();
   const [status, setStatus] = useState<Status>("checking");
   const [coach, setCoach] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [friendlyName, setFriendlyName] = useState<string>("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiCoachOpen, setAiCoachOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [theme, setTheme] = useState<Theme>(() => {
     if (typeof window === "undefined") return "light";
@@ -1571,6 +1583,22 @@ export default function NavV2() {
                   {friendlyName}
                 </span>
               )}
+              {(coach || admin) && user && (
+                <button
+                  type="button"
+                  className={iconBtn}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setSettingsOpen(false);
+                    setAiCoachOpen(true);
+                  }}
+                  aria-label="Open AI Coach"
+                  title="AI Coach"
+                >
+                  <span className="sr-only">Open AI Coach</span>
+                  <IconSparkle className="w-4 h-4 text-v2-info-300" />
+                </button>
+              )}
               <button
                 type="button"
                 className={iconBtn}
@@ -1619,6 +1647,17 @@ export default function NavV2() {
                   {label}
                 </NavLink>
               ))}
+              {(coach || admin) && user && (
+                <button
+                  className="min-h-touch inline-flex items-center gap-1.5 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-1.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 transition hover:border-v2-info-600 hover:text-v2-info-300 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
+                  type="button"
+                  onClick={() => setAiCoachOpen(true)}
+                  aria-label="Open AI Coach"
+                >
+                  <IconSparkle className="w-3.5 h-3.5 text-v2-info-300" />
+                  <span>AI Coach</span>
+                </button>
+              )}
               <button
                 className="min-h-touch inline-flex items-center gap-2 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-1.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-300 transition hover:border-v2-danger-600 hover:text-v2-danger-300 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
                 type="button"
@@ -1656,10 +1695,24 @@ export default function NavV2() {
         >
           <div className="container pb-3">
             <div className="space-y-4 rounded-v2-md border border-v2-surface-800 bg-v2-surface-950 p-3 shadow-v2-elev-2">
-              {/* Quick actions row with Gear and Calculator */}
-              <div className="flex items-center justify-between">
+              {/* Quick actions row with AI Coach, Gear and Calculator */}
+              <div className="flex items-center justify-between gap-2">
                 <div>{renderStatusIndicator()}</div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                  {(coach || admin) && user && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMenu();
+                        setAiCoachOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-info-200 hover:border-v2-info-600 hover:text-v2-ink-50 transition focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
+                      aria-label="Open AI Coach"
+                    >
+                      <IconSparkle className="w-4 h-4 text-v2-info-300" />
+                      <span>AI Coach</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1726,6 +1779,20 @@ export default function NavV2() {
         </div>
       )}
     </header>
+    {aiCoachOpen && (coach || admin) && user && (
+      <Suspense fallback={null}>
+        <CoachAssistantDrawer
+          isOpen={aiCoachOpen}
+          onClose={() => setAiCoachOpen(false)}
+          team={(teamSelection || teamScopes[0] || "football-varsity") as Team}
+          availableTeams={admin ? ALL_NAV_TEAM_IDS : teamScopes.length > 0 ? teamScopes : ALL_NAV_TEAM_IDS}
+          onSelectAthleteUid={(uid) => {
+            setAiCoachOpen(false);
+            navigate(`/roster?openUid=${encodeURIComponent(uid)}`);
+          }}
+        />
+      </Suspense>
+    )}
     </>
   );
 }

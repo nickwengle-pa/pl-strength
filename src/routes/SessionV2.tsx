@@ -27,7 +27,11 @@ import { PlateCalculatorDisplay } from "../components/PlateMath";
 import { useDevice } from "../lib/device";
 import { useAuth } from "../lib/auth";
 import { useToast } from "../context/ToastContext";
-import SessionAiHelper from "../components/SessionAiHelper";
+import SessionAiHelper, {
+  AmrapVoiceTrigger,
+  SessionHelpTrigger,
+  type SessionAiTab,
+} from "../components/SessionAiHelper";
 
 type Lift = "bench" | "squat" | "deadlift";
 type Week = 1 | 2 | 3;
@@ -185,6 +189,7 @@ export default function SessionV2() {
   const [warmOutcomes, setWarmOutcomes] = useState<SetOutcome[]>([]);
   const [workOutcomes, setWorkOutcomes] = useState<SetOutcome[]>([]);
   const [existingTodaySession, setExistingTodaySession] = useState<SessionRecord | null>(null);
+  const [aiSheetTab, setAiSheetTab] = useState<SessionAiTab | null>(null);
   const { activeAthlete, isCoach, loading: coachLoading, notifyProfileChange, version } = useActiveAthlete();
   const device = useDevice();
   const isMobileDevice = device.isMobile || (device.isTouch && !device.isDesktop);
@@ -769,6 +774,20 @@ export default function SessionV2() {
     </div>
   ) : null;
 
+  const aiHelperModal = (
+    <SessionAiHelper
+      isOpen={aiSheetTab !== null}
+      initialTab={aiSheetTab ?? "log"}
+      onClose={() => setAiSheetTab(null)}
+      lift={lift}
+      week={week}
+      unit={unit}
+      tm={tm}
+      plannedAmrapWeight={lastWorkWeight || null}
+      onApplyParsedLog={handleApplyParsedLog}
+    />
+  );
+
   if (coachLoading) {
     return (
       <div className="bg-v2-surface-950 min-h-screen flex items-center justify-center">
@@ -785,6 +804,7 @@ export default function SessionV2() {
     return (
       <>
         {existingSessionModal}
+        {aiHelperModal}
         {plateCalcTarget !== null && (
           <div
             className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
@@ -832,12 +852,15 @@ export default function SessionV2() {
             <div className="text-[11px] font-v2-heading uppercase tracking-[0.22em] text-v2-ink-500">Cycle {cycleNumber} · Week {week}</div>
             <div className="text-lg font-v2-heading uppercase tracking-[0.08em] font-bold text-v2-ink-50">{LIFT_LABELS[lift]}</div>
           </div>
-          <button
-            onClick={toggleSessionMode}
-            className="min-h-touch px-3 py-1.5 bg-v2-surface-900 hover:bg-v2-surface-800 border border-v2-surface-800 rounded-v2-sm font-v2-heading uppercase tracking-[0.12em] text-xs text-v2-ink-300 duration-v2-quick"
-          >
-            Full View
-          </button>
+          <div className="flex items-center gap-2">
+            <SessionHelpTrigger onClick={() => setAiSheetTab("qa")} />
+            <button
+              onClick={toggleSessionMode}
+              className="min-h-touch px-3 py-1.5 bg-v2-surface-900 hover:bg-v2-surface-800 border border-v2-surface-800 rounded-v2-sm font-v2-heading uppercase tracking-[0.12em] text-xs text-v2-ink-300 duration-v2-quick"
+            >
+              Full View
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden relative">
@@ -882,8 +905,11 @@ export default function SessionV2() {
                       <div className="font-v2-heading uppercase tracking-[0.2em] text-lg font-bold text-v2-danger-300">AMRAP Set</div>
                       <div className="text-[11px] mt-1 text-v2-ink-300">Leave 1-2 reps in reserve</div>
                     </div>
-                    <div className="mt-3 mx-4 px-4 py-3 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 space-y-2">
-                      <div className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Reps Completed</div>
+                    <div className="mt-3 mx-4 px-4 py-3 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Reps Completed</span>
+                        <AmrapVoiceTrigger onClick={() => setAiSheetTab("log")} />
+                      </div>
                       <div className="flex items-center justify-center gap-4">
                         <button
                           onClick={() => setAmrapReps(prev => Math.max(0, prev - 1))}
@@ -1018,17 +1044,6 @@ export default function SessionV2() {
                   {saving ? "Saving..." : amrapReps > 0 ? "Save Session" : "Add Reps ↑"}
                 </button>
               )}
-
-              <div className="pt-1">
-                <SessionAiHelper
-                  lift={lift}
-                  week={week}
-                  unit={unit}
-                  tm={tm}
-                  plannedAmrapWeight={lastWorkWeight || null}
-                  onApplyParsedLog={handleApplyParsedLog}
-                />
-              </div>
             </>
           )}
         </div>
@@ -1115,6 +1130,7 @@ export default function SessionV2() {
     <div className="bg-v2-surface-950 min-h-screen">
       <div className="container py-2 space-y-3 sm:py-6 sm:space-y-8">
       {existingSessionModal}
+      {aiHelperModal}
       {showWeekAdvancePrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-v2-xl bg-v2-surface-900 border border-v2-surface-800 p-6 shadow-v2-elev-2 space-y-4">
@@ -1431,6 +1447,7 @@ export default function SessionV2() {
                     No Athlete Selected. Log Your Own Session Or Pick Someone From The Roster To Load Their Plan.
                   </span>
                 ) : null}
+                <SessionHelpTrigger onClick={() => setAiSheetTab("qa")} />
                 <button
                   type="button"
                   className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-v2-surface-800 bg-v2-surface-950 text-v2-ink-500 shadow-v2-elev-1 duration-v2-quick hover:border-v2-accent-600 hover:text-v2-accent-300"
@@ -1662,9 +1679,12 @@ export default function SessionV2() {
 
             <div className="rounded-v2-md border border-v2-warn-700 bg-v2-warn-950/60 p-2 shadow-v2-elev-2 space-y-1.5 sticky bottom-0 z-30 sm:hidden">
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="font-v2-heading text-[10px] font-semibold text-v2-warn-300 uppercase tracking-[0.18em] whitespace-nowrap">
-                    AMRAP<br/><span className="font-v2-mono tabular-nums">{work.length > 0 ? Math.round((work[work.length - 1]?.pct ?? 0) * 100) : 0}%</span> TM
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-v2-heading text-[10px] font-semibold text-v2-warn-300 uppercase tracking-[0.18em] whitespace-nowrap">
+                      AMRAP<br/><span className="font-v2-mono tabular-nums">{work.length > 0 ? Math.round((work[work.length - 1]?.pct ?? 0) * 100) : 0}%</span> TM
+                    </span>
+                    <AmrapVoiceTrigger compact onClick={() => setAiSheetTab("log")} />
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => setAmrapReps(prev => Math.max(0, prev - 1))}
@@ -1693,7 +1713,7 @@ export default function SessionV2() {
                       </div>
                     </div>
                   ) : (
-                    <div className="w-12" />
+                    <div className="w-8" />
                   )}
                 </div>
                 <button
@@ -1705,7 +1725,13 @@ export default function SessionV2() {
                 </button>
               </div>
             <div className="hidden sm:block space-y-4">
-                <div className="rounded-v2-md border border-v2-warn-800 bg-v2-warn-950/40 p-4 shadow-v2-elev-1">
+                <div className="rounded-v2-md border border-v2-warn-800 bg-v2-warn-950/40 p-4 shadow-v2-elev-1 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-v2-heading text-xs uppercase tracking-[0.18em] text-v2-warn-300 font-semibold">
+                      Top Set AMRAP &amp; Notes
+                    </span>
+                    <AmrapVoiceTrigger onClick={() => setAiSheetTab("log")} />
+                  </div>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="flex flex-col gap-1 text-sm font-medium text-v2-warn-300">
                       <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-warn-300/80">Last Set AMRAP Reps</span>
@@ -1832,15 +1858,6 @@ export default function SessionV2() {
           </div>
         )}
       </div>
-
-      <SessionAiHelper
-        lift={lift}
-        week={week}
-        unit={unit}
-        tm={tm}
-        plannedAmrapWeight={lastWorkWeight || null}
-        onApplyParsedLog={handleApplyParsedLog}
-      />
 
       {!isMobileDevice && (
         <CoachTips

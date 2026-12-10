@@ -271,7 +271,7 @@ export default function AthleteReportNarrativeCard({
 
       <p className="font-v2-body text-v2-xs text-v2-ink-400">
         Uses Claude Haiku 5.5 on anonymized lift &amp; attendance numbers only (no student names sent).
-        Review or edit before clicking <strong className="text-v2-ink-200">Report</strong>.
+        Review or edit before clicking <strong className="text-v2-ink-200">Print / Export PDF</strong>.
       </p>
 
       <div className="space-y-1">
