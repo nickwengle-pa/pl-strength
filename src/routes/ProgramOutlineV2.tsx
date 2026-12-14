@@ -12,6 +12,7 @@ import {
   type ProgramOutlineRecord,
   type Profile,
 } from "../lib/db";
+import { DEFAULT_LIFT_WEEKS as LIFT_WEEKS, scheduledDay } from "../lib/liftSchedule";
 import { useDevice } from "../lib/device";
 
 const TURF_WARMUP = [
@@ -45,21 +46,6 @@ const PLYO_DAYS = [
 ];
 
 const CORE_WARMUP = ["1 x 5 @ 40%", "1 x 5 @ 60%", "1 x 3 @ 80%"];
-
-const LIFT_WEEKS = [
-  {
-    week: "Week 1",
-    days: ["Monday - Squat", "Tuesday - Bench", "Thursday - Deadlift"],
-  },
-  {
-    week: "Week 2",
-    days: ["Monday - Squat", "Tuesday - Bench", "Thursday - Bench"],
-  },
-  {
-    week: "Week 3",
-    days: ["Monday - Bench", "Tuesday - Squat", "Thursday - Deadlift"],
-  },
-];
 
 const DEADLIFT_ACCESSORY = [
   { name: "Norwegian Curls", prescription: "5 x 10-20" },
@@ -451,7 +437,7 @@ function AccentLabel({ children, tone = "accent" }: { children: React.ReactNode;
   return (
     <div className="flex items-center gap-2">
       <span className={`h-px w-5 ${bar}`} aria-hidden />
-      <span className="font-v2-heading text-[11px] uppercase tracking-[0.2em] text-v2-ink-300">
+      <span className="font-v2-body text-v2-xs font-semibold uppercase tracking-[0.14em] text-v2-ink-300">
         {children}
       </span>
     </div>
@@ -477,24 +463,6 @@ function SectionCard({
   );
 }
 
-function IconSimple({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
-      <line x1="12" y1="18" x2="12" y2="18" />
-    </svg>
-  );
-}
-
-function IconFull({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-      <line x1="2" y1="20" x2="22" y2="20" />
-    </svg>
-  );
-}
-
 function IconChevronDown({ className = "w-4 h-4" }: { className?: string }) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -514,13 +482,14 @@ export default function ProgramOutlineV2() {
   const [library, setLibrary] = useState<OutlineLibrary>(() =>
     mergeLibrary(loadStoredLibrary(), loadStoredOutline())
   );
-  const [viewMode, setViewMode] = useState<"simple" | "full">("simple");
+  const device = useDevice();
+  const [viewMode, setViewMode] = useState<"simple" | "full">(
+    device.isMobile || (device.isTouch && !device.isDesktop) ? "simple" : "full"
+  );
   const [profile, setProfile] = useState<Profile | null>(null);
   const pendingRemoteRef = React.useRef<ProgramOutlineData | null>(null);
   const editModeRef = React.useRef(editMode);
 
-  const device = useDevice();
-  const isMobileDevice = device.isMobile || (device.isTouch && !device.isDesktop);
 
   useEffect(() => {
     let active = true;
@@ -655,10 +624,7 @@ export default function ProgramOutlineV2() {
     const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const today = days[new Date().getDay()];
 
-    // Look through liftWeeks to find today's lift
-    // Default to week 1 pattern, but this could be enhanced to track actual week
-    const weekData = outline.liftWeeks[0]; // Week 1 pattern
-    const todayLift = weekData?.days.find(d => d.toLowerCase().includes(today.toLowerCase()));
+    const todayLift = scheduledDay(outline.liftWeeks, profile?.currentWeek);
 
     // Find plyo for today
     const todayPlyo = outline.plyoDays.find(p => p.toLowerCase().includes(today.toLowerCase()));
@@ -688,12 +654,28 @@ export default function ProgramOutlineV2() {
   // Get YouTube URL for hip mobility
   const hipMobilityUrl = outline.hipMobility.url.trim() || outline.hipMobility.embed.trim();
 
-  const useSimpleMobile = isMobileDevice && viewMode === "simple";
+  const simpleView = viewMode === "simple";
+  const modeSwitch = (
+    <div className="inline-flex text-sm font-semibold rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 p-0.5">
+      {(["simple", "full"] as const).map((mode) => (
+        <button
+          key={mode}
+          aria-pressed={viewMode === mode}
+          disabled={editMode && mode === "simple"}
+          onClick={() => viewMode !== mode && void toggleViewMode()}
+          className={"min-h-touch px-3 capitalize rounded-v2-sm disabled:opacity-50 " +
+            (viewMode === mode ? "bg-v2-accent-700 text-white" : "text-v2-ink-300")}
+        >
+          {mode}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div
       className={
-        useSimpleMobile
+        simpleView
           ? "min-h-screen bg-v2-surface-950 pb-10 font-v2-body text-v2-ink-50"
           : "min-h-screen bg-v2-surface-950 font-v2-body text-v2-ink-50"
       }
@@ -701,34 +683,20 @@ export default function ProgramOutlineV2() {
       {/* Header with toggle */}
       <header
         className={
-          useSimpleMobile
+          simpleView
             ? "bg-v2-surface-900 border-b border-v2-surface-800 px-4 py-4"
             : "border-b border-v2-surface-800 bg-v2-surface-900/80 px-4 md:px-8 py-5"
         }
       >
-        {useSimpleMobile ? (
-          <div className="flex items-center justify-between gap-3">
+        {simpleView ? (
+          <div className="mx-auto max-w-2xl flex items-center justify-between flex-wrap gap-3">
             <div className="space-y-1.5">
               <AccentLabel>Program</AccentLabel>
               <h1 className="font-v2-heading text-2xl uppercase tracking-tight text-v2-ink-50">
                 Daily Lifts
               </h1>
             </div>
-            <div className="inline-flex items-center rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 p-0.5">
-              <button
-                className="p-2 rounded-v2-sm bg-v2-accent-700 text-v2-ink-50 min-h-touch transition-colors duration-v2-quick"
-                title="Simple View"
-              >
-                <IconSimple />
-              </button>
-              <button
-                onClick={() => toggleViewMode()}
-                className="p-2 rounded-v2-sm text-v2-ink-500 hover:text-v2-ink-50 min-h-touch transition-colors duration-v2-quick"
-                title="Full View"
-              >
-                <IconFull />
-              </button>
-            </div>
+            {modeSwitch}
           </div>
         ) : (
           <div className="mx-auto max-w-6xl flex flex-wrap items-start justify-between gap-4">
@@ -742,33 +710,8 @@ export default function ProgramOutlineV2() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              {/* View Mode Toggle */}
-              <div className="inline-flex items-center rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 p-0.5">
-                <button
-                  onClick={() => viewMode !== "simple" && toggleViewMode()}
-                  className={`p-2 rounded-v2-sm min-h-touch transition-colors duration-v2-quick ${
-                    viewMode === "simple"
-                      ? "bg-v2-accent-700 text-v2-ink-50"
-                      : "text-v2-ink-500 hover:text-v2-ink-50"
-                  }`}
-                  title="Simple View"
-                >
-                  <IconSimple />
-                </button>
-                <button
-                  onClick={() => viewMode !== "full" && toggleViewMode()}
-                  className={`p-2 rounded-v2-sm min-h-touch transition-colors duration-v2-quick ${
-                    viewMode === "full"
-                      ? "bg-v2-accent-700 text-v2-ink-50"
-                      : "text-v2-ink-500 hover:text-v2-ink-50"
-                  }`}
-                  title="Full View"
-                >
-                  <IconFull />
-                </button>
-              </div>
-
+            <div className="flex flex-wrap items-center gap-2">
+              {modeSwitch}
               {admin && viewMode === "full" && (
                 <button
                   type="button"
@@ -792,7 +735,7 @@ export default function ProgramOutlineV2() {
         )}
       </header>
 
-      <main className={useSimpleMobile ? "px-4 pt-4 space-y-3" : "mx-auto max-w-6xl px-4 md:px-8 py-6 space-y-6"}>
+      <main className={simpleView ? "mx-auto max-w-2xl px-4 pt-4 space-y-3" : "mx-auto max-w-6xl px-4 md:px-8 py-6 space-y-6"}>
         {admin && editMode && viewMode === "full" && (
           <div className="rounded-v2-md border border-v2-info-600/60 bg-v2-info-600/10 px-4 py-3">
             <div className="flex items-center gap-3">
@@ -807,23 +750,18 @@ export default function ProgramOutlineV2() {
           </div>
         )}
 
-        {/* Mobile Simple View */}
-        {useSimpleMobile ? (
+        {/* Simple View */}
+        {simpleView ? (
           <>
             {/* Today's Focus Card */}
             {todayLift ? (
-              <SectionCard className="relative overflow-hidden">
-                <span className="absolute inset-y-0 left-0 w-1 bg-v2-accent-700" aria-hidden />
-                <div className="p-5 pl-6">
-                  <AccentLabel>{today}</AccentLabel>
-                  <div className="mt-3 font-v2-heading text-4xl uppercase tracking-tight text-v2-ink-50">
-                    {liftType}
-                  </div>
-                  <div className="mt-1 text-sm text-v2-ink-300 font-v2-body">
-                    {todayLift}
-                  </div>
-                </div>
-              </SectionCard>
+              <div className="varsity-banner">
+                <div className="text-sm font-semibold">{today} · Week {profile?.currentWeek ?? 1}</div>
+                <div className="mt-2 varsity-heading text-4xl">{liftType || todayLift}</div>
+                {liftType && todayLift.toLowerCase().replace(today.toLowerCase(), "").replace(/[-–—:\s]/g, "") !== liftType.toLowerCase() && (
+                  <div className="mt-1">{todayLift}</div>
+                )}
+              </div>
             ) : (
               <SectionCard>
                 <div className="p-5 text-center">
@@ -849,7 +787,7 @@ export default function ProgramOutlineV2() {
                     {accessories.map((acc, i) => (
                       <div
                         key={i}
-                        className="flex items-center justify-between bg-v2-surface-800 border border-v2-surface-700 rounded-v2-sm px-3 py-3 min-h-touch"
+                        className="flex gap-3 items-center justify-between border-b border-v2-surface-800 last:border-none py-2 min-h-touch"
                       >
                         <span className="text-sm font-semibold text-v2-ink-50">{acc.name}</span>
                         <span className="font-v2-mono tabular-nums text-xs text-v2-ink-300 border border-v2-surface-700 rounded-v2-sm px-2 py-1">
@@ -880,9 +818,11 @@ export default function ProgramOutlineV2() {
                       <div className="font-v2-heading text-sm uppercase tracking-tight text-v2-ink-50">
                         {week.week}
                       </div>
-                      <div className="text-xs text-v2-ink-300 mt-1 leading-relaxed">
-                        {week.days.filter(d => d.trim()).join(" -> ")}
-                      </div>
+                      <ul className="text-sm text-v2-ink-200 mt-1">
+                        {week.days.filter(d => d.trim()).map((day, idx) => (
+                          <li key={idx} className="py-1">{day}</li>
+                        ))}
+                      </ul>
                     </div>
                   ))}
                 </div>

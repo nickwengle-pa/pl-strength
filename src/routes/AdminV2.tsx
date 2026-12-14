@@ -291,14 +291,14 @@ export default function AdminV2() {
           <div className="flex items-center gap-3">
             <div className="h-px w-5 bg-v2-warn-600" />
             <span className="font-v2-heading text-[11px] uppercase tracking-[0.22em] text-v2-warn-300">
-              Privileged Surface
+              Staff access
             </span>
           </div>
           <h1 className="font-v2-heading text-3xl uppercase tracking-tight text-v2-ink-50">
             Team Admin
           </h1>
           <p className="font-v2-body text-sm text-v2-ink-300">
-            Quick status of your account and instructions for managing coach access.
+            Review your roles, recent sign-ins and staff access codes.
           </p>
         </header>
 

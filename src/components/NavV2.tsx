@@ -39,6 +39,7 @@ import {
   type ReportRangePreset,
   type ReportPageSize,
 } from "../lib/db";
+import { useActiveAthlete } from "../context/ActiveAthleteContext";
 import { useAuth } from "../lib/auth";
 import { useDevice } from "../lib/device";
 import { ConfirmModal } from "./ConfirmModal";
@@ -106,12 +107,6 @@ const IconMoon = ({ className = "w-5 h-5" }: { className?: string }) => (
     <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
   </svg>
 );
-const IconCalc = ({ className = "w-5 h-5" }: { className?: string }) => (
-  <svg viewBox="0 0 24 24" className={`${className} fill-none stroke-current`} strokeWidth={2} aria-hidden="true">
-    <rect x="4" y="3" width="16" height="18" rx="2" strokeLinecap="round" strokeLinejoin="round" />
-    <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h.01M16 19h.01" />
-  </svg>
-);
 const IconBarbell = ({ className = "w-5 h-5" }: { className?: string }) => (
   <svg viewBox="0 0 24 24" className={`${className} fill-none stroke-current`} strokeWidth={2} aria-hidden="true">
     <path strokeLinecap="round" strokeLinejoin="round" d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12" />
@@ -129,7 +124,17 @@ const IconSparkle = ({ className = "w-4 h-4" }: { className?: string }) => (
   </svg>
 );
 
+const athleteShortcuts = [
+  { to: "/", label: "Today", path: "M3 10l9-7 9 7v11h-6v-7H9v7H3z" },
+  { to: "/session", label: "Session", path: "M2 10v4m3-8v12m3-14v16m0-8h8m0-8v16m3-14v12m3-8v4" },
+  { to: "/progress", label: "Progress", path: "M3 4v17h18M6 15l5-5 3 3 7-8M16 5h5v5" },
+  { to: "/profile", label: "Profile", path: "M4 21v-2a8 6 0 0 1 16 0v2M12 3a4 4 0 1 0 .01 0" },
+];
+
 export default function NavV2() {
+  const { loading: roleLoading } = useActiveAthlete();
+  const headerRef = React.useRef<HTMLElement>(null);
+  const menuButton = React.useRef<HTMLButtonElement>(null);
   const { user, signOut } = useAuth();
   const device = useDevice();
   const [deleteQuoteConfirm, setDeleteQuoteConfirm] = useState<string | null>(null);
@@ -455,20 +460,13 @@ export default function NavV2() {
     { to: "/exercises", label: "Exercises" },
   ];
 
-  const baseLinks = coach ? coachLinks : athleteLinks;
-  const links = baseLinks;
-  // For mobile, filter out Calculator (shown as icon instead)
-  const mobileLinks = baseLinks.filter(l => l.to !== "/calculator");
+  const isMobile = device.isMobile;
+  const baseLinks = coach || admin ? coachLinks : athleteLinks;
+  const primaryLinks = isMobile ? [] : baseLinks.slice(0, device.width < 1152 ? 3 : baseLinks.length);
 
-  const isMobile = device.isMobile || (device.isTouch && !device.isDesktop);
-
-  // role-adaptive accent color for link underline + pills
   const accentBorderClass = (coach || admin)
     ? "border-v2-info-600"
     : "border-v2-accent-600";
-  const accentHoverTextClass = (coach || admin)
-    ? "hover:text-v2-info-400"
-    : "hover:text-v2-accent-400";
   const accentBarBgClass = (coach || admin)
     ? "bg-v2-info-600"
     : "bg-v2-accent-600";
@@ -777,10 +775,23 @@ export default function NavV2() {
   };
 
   useEffect(() => {
-    if (!isMobile) {
-      setMenuOpen(false);
-    }
-  }, [isMobile]);
+    if (!menuOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!headerRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const handleMenuKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", handleMenuKey);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", handleMenuKey);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -792,26 +803,6 @@ export default function NavV2() {
       document.removeEventListener("keydown", handleKey);
     };
   }, [settingsOpen]);
-
-  // Desktop: uppercase tracked editorial label; active = underline accent
-  const navLinkClass = (active: boolean) => {
-    if (isMobile) {
-      return [
-        "flex items-center gap-3 min-h-touch-lg px-4 py-3 text-base font-medium transition-colors",
-        "border-l-2",
-        active
-          ? `${accentBorderClass} bg-v2-surface-900 text-v2-ink-50 dark:bg-v2-surface-900`
-          : `border-transparent text-v2-ink-300 hover:bg-v2-surface-900 hover:text-v2-ink-50`,
-      ].join(" ");
-    }
-    return [
-      "relative min-h-touch inline-flex items-center px-1 py-4 text-v2-xs font-semibold uppercase tracking-[0.18em] transition-colors",
-      "focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950",
-      active
-        ? `text-v2-ink-50 border-b-2 ${accentBorderClass}`
-        : `text-v2-ink-400 border-b-2 border-transparent ${accentHoverTextClass}`,
-    ].join(" ");
-  };
 
   const drawerLinkClass = (active: boolean) =>
     [
@@ -832,12 +823,10 @@ export default function NavV2() {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   };
 
-  const renderThemeToggle = (variant: "desktop" | "mobile") => {
+  const renderThemeToggle = () => {
     const isDark = theme === "dark";
     const wrapperClass =
-      variant === "desktop"
-        ? "inline-flex items-center gap-2 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-1.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-300 transition hover:border-v2-surface-700 hover:text-v2-ink-50 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-        : "flex items-center justify-between min-h-touch-lg rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-4 py-2 text-base font-medium text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-900 hover:text-v2-ink-50 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950";
+      "flex items-center justify-between gap-3 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950 px-3 py-2 text-base font-medium text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-900 hover:text-v2-ink-50";
     return (
       <button
         className={wrapperClass}
@@ -868,17 +857,14 @@ export default function NavV2() {
     );
   };
 
-  const renderTeamPicker = (variant: "desktop" | "mobile") => {
+  const renderTeamPicker = () => {
     if (teamScopes.length <= 1) return null;
-    const wrapperClass =
-      variant === "desktop"
-        ? "flex flex-col gap-1 text-v2-xs text-v2-ink-400"
-        : "flex flex-col gap-1 text-xs text-v2-ink-400";
     return (
-      <div className={wrapperClass}>
+      <div className="flex flex-col gap-1 text-xs text-v2-ink-400">
         <span className="font-semibold uppercase tracking-[0.18em] text-v2-ink-500">Active Team</span>
         <select
           className="field-v2 min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-sm text-v2-ink-100 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
+          aria-label="Active team"
           value={teamSelection || ""}
           onChange={(event) => handleTeamScopeChange(event.target.value as Team)}
         >
@@ -912,17 +898,13 @@ export default function NavV2() {
       : [{ to: "/progress", label: "Progress" }]),
   ];
 
-  const rolePillClass = admin
-    ? "bg-v2-warn-600 text-v2-ink-950"
-    : coach
-    ? "bg-v2-info-700 text-v2-ink-50"
-    : "bg-v2-accent-800 text-v2-ink-50";
+  const moreLinks = [...baseLinks.slice(primaryLinks.length), ...gearLinks];
 
   const roleLabel = admin ? "Admin" : coach ? "Coach" : "Athlete";
 
   const tabBtn = (active: boolean) =>
     [
-      "flex-1 min-h-touch px-4 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] transition",
+      "min-h-touch px-1 py-2 text-sm sm:text-v2-xs font-semibold sm:uppercase sm:tracking-wider transition",
       active
         ? `border-b-2 ${accentBorderClass} text-v2-ink-50`
         : "border-b-2 border-transparent text-v2-ink-400 hover:text-v2-ink-100",
@@ -934,13 +916,13 @@ export default function NavV2() {
   const settingsDialog =
     settingsOpen && typeof document !== "undefined"
       ? createPortal(
-          <div className="fixed inset-0 z-[60]" role="dialog" aria-modal="false">
+          <div className="fixed inset-0 z-[60]" role="dialog" aria-label="Settings" aria-modal="true">
             <div
               className="absolute inset-0 bg-black/80 backdrop-blur-sm"
               onClick={closeSettings}
             />
             <div
-              className="absolute left-1/2 top-1/2 w-[min(94vw,34rem)] -translate-x-1/2 -translate-y-1/2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-2"
+              className="absolute left-1/2 top-1/2 flex max-h-[94dvh] flex-col w-[min(94vw,34rem)] -translate-x-1/2 -translate-y-1/2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-2"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-v2-surface-800 px-4 py-3">
@@ -965,7 +947,7 @@ export default function NavV2() {
               </div>
 
               {/* Tab Navigation — segmented with accent underline */}
-              <div className="flex border-b border-v2-surface-800">
+              <div className={`grid border-b border-v2-surface-800 ${coach ? "grid-cols-2 min-[380px]:grid-cols-4" : "grid-cols-2"}`}>
                 <button
                   type="button"
                   className={tabBtn(settingsTab === "general")}
@@ -1000,7 +982,7 @@ export default function NavV2() {
                 </button>
               </div>
 
-              <div className="max-h-[calc(100vh-10rem)] overflow-y-auto px-4 py-4">
+              <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4">
                 {settingsTab === "general" ? (
                   <div className="space-y-4">
                     {(admin || coach) && (
@@ -1036,8 +1018,8 @@ export default function NavV2() {
                       </div>
                     )}
                     <div className="space-y-3">
-                      {renderTeamPicker("mobile")}
-                      {renderThemeToggle("mobile")}
+                      {renderTeamPicker()}
+                      {renderThemeToggle()}
                     </div>
                   </div>
                 ) : settingsTab === "quotes" ? (
@@ -1194,7 +1176,7 @@ export default function NavV2() {
                         </div>
                       </div>
                       {reportSettingsTeam && teamScopes.length > 1 && (
-                        <div className="min-w-44">{renderTeamPicker("mobile")}</div>
+                        <div className="min-w-44">{renderTeamPicker()}</div>
                       )}
                     </div>
 
@@ -1451,7 +1433,7 @@ export default function NavV2() {
                             key={bar.id}
                             className={`flex items-center justify-between rounded-v2-sm border p-3 transition cursor-pointer ${
                               equipment.activeBarId[equipmentUnit] === bar.id
-                                ? "border-v2-accent-600 bg-v2-accent-900/30"
+                                ? "border-v2-accent-600 bg-v2-accent-950/30"
                                 : "border-v2-surface-800 hover:border-v2-surface-700"
                             }`}
                             onClick={() => handleSelectBar(bar.id)}
@@ -1547,10 +1529,6 @@ export default function NavV2() {
     ? customQuotes.find((q) => q.id === deleteQuoteConfirm)
     : null;
 
-  // Icon button base
-  const iconBtn =
-    "inline-flex h-10 w-10 min-h-touch min-w-touch items-center justify-center rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-800 hover:text-v2-ink-50 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950";
-
   return (
     <>
     <ConfirmModal
@@ -1562,223 +1540,92 @@ export default function NavV2() {
       onCancel={() => setDeleteQuoteConfirm(null)}
       variant="danger"
     />
-    <header className="relative z-50 border-b border-v2-surface-800 bg-v2-surface-950">
-      <div className="container flex items-center gap-3 py-3 md:h-16 md:py-0">
-        <Link
-          to="/"
-          className="flex items-center gap-3 text-v2-ink-50 hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 rounded-v2-sm"
-        >
-          <img src="/assets/dragon.png" alt="Dragon" className="h-8 w-8 object-contain" />
-          <span className="flex items-center gap-2">
-            <span className="h-5 w-0.5 bg-v2-accent-600" aria-hidden="true" />
-            <span className="font-v2-heading uppercase tracking-tight text-xl font-bold">PL Strength</span>
-          </span>
+    <header className="varsity-nav" ref={headerRef}>
+      <div className="varsity-top">
+        <Link to="/" className="varsity-brand" onClick={closeMenu}>
+          <img src="/assets/dragon.png" alt="" width="38" height="38" />
+          PL Strength
         </Link>
-        {!isMobile && <span className="ml-2">{renderStatusIndicator()}</span>}
-        <div className="ml-auto flex items-center gap-2 md:gap-3">
-          {isMobile ? (
-            <>
-              {friendlyName && (
-                <span className="hidden sm:inline-flex items-center rounded-full border border-v2-surface-800 bg-v2-surface-900 px-2 py-0.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200">
-                  {friendlyName}
-                </span>
-              )}
-              {(coach || admin) && user && (
-                <button
-                  type="button"
-                  className={iconBtn}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setSettingsOpen(false);
-                    setAiCoachOpen(true);
-                  }}
-                  aria-label="Open AI Coach"
-                  title="AI Coach"
-                >
-                  <span className="sr-only">Open AI Coach</span>
-                  <IconSparkle className="w-4 h-4 text-v2-info-300" />
-                </button>
-              )}
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={() => {
-                  setMenuOpen(false);
-                  signOut();
-                }}
-                aria-label="Sign Out"
-              >
-                <span className="sr-only">Sign Out</span>
-                <IconSignOut />
-              </button>
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={() => {
-                  setMenuOpen(false);
-                  setSettingsOpen((prev) => !prev);
-                }}
-                aria-expanded={settingsOpen}
-                aria-haspopup="dialog"
-                aria-label="Open Settings"
-              >
-                <span className="sr-only">Open Settings</span>
-                <IconGear />
-              </button>
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setMenuOpen((prev) => !prev);
-                }}
-                aria-expanded={menuOpen}
-                aria-controls="mobile-navigation"
-                aria-label="Toggle Navigation"
-              >
-                <span className="sr-only">Toggle Navigation</span>
-                {menuOpen ? <IconClose /> : <IconMenu />}
-              </button>
-            </>
-          ) : (
-            <nav className="flex items-center gap-4 md:gap-5">
-              {links.map(({ to, label }) => (
-                <NavLink key={to} to={to} className={({ isActive }) => navLinkClass(isActive)}>
-                  {label}
-                </NavLink>
-              ))}
-              {(coach || admin) && user && (
-                <button
-                  className="min-h-touch inline-flex items-center gap-1.5 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-1.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 transition hover:border-v2-info-600 hover:text-v2-info-300 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-                  type="button"
-                  onClick={() => setAiCoachOpen(true)}
-                  aria-label="Open AI Coach"
-                >
-                  <IconSparkle className="w-3.5 h-3.5 text-v2-info-300" />
-                  <span>AI Coach</span>
-                </button>
-              )}
-              <button
-                className="min-h-touch inline-flex items-center gap-2 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-1.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-300 transition hover:border-v2-danger-600 hover:text-v2-danger-300 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-                type="button"
-                onClick={() => signOut()}
-                aria-label="Sign Out"
-              >
-                <IconSignOut className="w-4 h-4" />
-                <span>Sign Out</span>
-              </button>
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={() => setSettingsOpen((prev) => !prev)}
-                aria-expanded={settingsOpen}
-                aria-haspopup="dialog"
-                aria-label="Open Settings"
-              >
-                <span className="sr-only">Open Settings</span>
-                <IconGear />
-              </button>
-            </nav>
+        <div className="varsity-status">{renderStatusIndicator()}</div>
+        <nav className="varsity-primary" aria-label="Main">
+          {primaryLinks.map(({ to, label }) => (
+            <NavLink key={to} to={to} onClick={closeMenu}>{label}</NavLink>
+          ))}
+        </nav>
+        <div className="varsity-actions">
+          {(coach || admin) && user && (
+            <button type="button" className="coach-entry" aria-label="Open AI Coach" onClick={() => {
+              closeMenu();
+              setSettingsOpen(false);
+              setAiCoachOpen(true);
+            }}>
+              <IconSparkle /> <span>AI Coach</span>
+            </button>
           )}
+          <button type="button" aria-label="Open Settings" aria-expanded={settingsOpen}
+            aria-haspopup="dialog" onClick={() => {
+              closeMenu();
+              setSettingsOpen((open) => !open);
+            }}>
+            <IconGear />
+          </button>
+          <button type="button" ref={menuButton} aria-label="Toggle Navigation"
+            aria-controls="mobile-navigation" aria-expanded={menuOpen} onClick={() => {
+              setSettingsOpen(false);
+              setMenuOpen((open) => !open);
+            }}>
+            {menuOpen ? <IconClose /> : <IconMenu />}
+            <span className="hidden md:inline">More</span>
+          </button>
         </div>
       </div>
       {settingsDialog}
-      {isMobile && (
-        <div
-          id="mobile-navigation"
-          className={[
-            "pointer-events-none overflow-y-auto transition-[max-height,opacity] duration-200 ease-out",
-            menuOpen
-              ? "pointer-events-auto max-h-[calc(100vh-5rem)] opacity-100"
-              : "max-h-0 opacity-0",
-          ].join(" ")}
-        >
-          <div className="container pb-3">
-            <div className="space-y-4 rounded-v2-md border border-v2-surface-800 bg-v2-surface-950 p-3 shadow-v2-elev-2">
-              {/* Quick actions row with AI Coach, Gear and Calculator */}
-              <div className="flex items-center justify-between gap-2">
-                <div>{renderStatusIndicator()}</div>
-                <div className="flex items-center gap-2 flex-wrap justify-end">
-                  {(coach || admin) && user && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeMenu();
-                        setAiCoachOpen(true);
-                      }}
-                      className="flex items-center gap-1.5 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-info-200 hover:border-v2-info-600 hover:text-v2-ink-50 transition focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-                      aria-label="Open AI Coach"
-                    >
-                      <IconSparkle className="w-4 h-4 text-v2-info-300" />
-                      <span>AI Coach</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setSettingsTab("equipment");
-                      setSettingsOpen(true);
-                    }}
-                    className="flex items-center gap-2 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 hover:border-v2-surface-700 hover:text-v2-ink-50 transition focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-                    aria-label="Open Equipment Settings"
-                  >
-                    <IconBarbell className="w-4 h-4" />
-                    <span>Gear</span>
-                  </button>
-                  <NavLink
-                    to="/calculator"
-                    onClick={closeMenu}
-                    className="flex items-center gap-2 min-h-touch rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-3 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 hover:border-v2-surface-700 hover:text-v2-ink-50 transition focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950"
-                    aria-label="Calculator"
-                  >
-                    <IconCalc className="w-4 h-4" />
-                    <span>Calc</span>
-                  </NavLink>
-                </div>
-              </div>
-              {renderTeamPicker("mobile")}
-              <nav className="space-y-1">
-                {mobileLinks.map(({ to, label }) => (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    className={({ isActive }) => {
-                      const classes = navLinkClass(isActive);
-                      return classes;
-                    }}
-                    onClick={closeMenu}
-                  >
-                    <span className="flex items-center gap-3 w-full">
-                      <span className={`h-px w-5 ${accentBarBgClass}`} aria-hidden="true" />
-                      <span className="flex-1">{label}</span>
-                    </span>
-                  </NavLink>
-                ))}
-                {admin && (
-                  <span className="flex items-center gap-2 rounded-v2-sm bg-v2-warn-600 px-4 py-2 text-base font-semibold uppercase tracking-[0.18em] text-v2-ink-950">
-                    Admin Mode
-                  </span>
-                )}
-                {coach && !admin && (
-                  <span className="flex items-center gap-2 rounded-v2-sm bg-v2-info-700 px-4 py-2 text-base font-semibold uppercase tracking-[0.18em] text-v2-ink-50">
-                    Coach Mode
-                  </span>
-                )}
-              </nav>
-              <div className="flex flex-col gap-2 border-t border-v2-surface-800 pt-3">
-                {friendlyName && (
-                  <span className="inline-flex self-start items-center rounded-full border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-0.5 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200">
-                    {friendlyName}
-                  </span>
-                )}
-                {renderThemeToggle("mobile")}
-              </div>
+      {menuOpen && (
+        <div id="mobile-navigation" className="varsity-menu">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-semibold truncate">{friendlyName || roleLabel}</div>
+              <div className="text-sm text-v2-ink-400">{roleLabel} mode</div>
             </div>
+            {renderStatusIndicator()}
           </div>
+          {renderTeamPicker()}
+          <nav aria-label="More pages">
+            {moreLinks.map(({ to, label }) => (
+              <NavLink key={to} to={to} onClick={closeMenu}>{label}</NavLink>
+            ))}
+          </nav>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="flex items-center justify-center gap-2 min-h-touch border border-v2-surface-700 rounded-v2-sm"
+              onClick={() => {
+                closeMenu();
+                setSettingsTab("equipment");
+                setSettingsOpen(true);
+              }}>
+              <IconBarbell /> Equipment
+            </button>
+            {renderThemeToggle()}
+          </div>
+          <button type="button" className="min-h-touch inline-flex items-center gap-2 text-v2-danger-300 font-semibold"
+            onClick={() => { closeMenu(); void signOut(); }}>
+            <IconSignOut /> Sign Out
+          </button>
         </div>
       )}
     </header>
+    {isMobile && !roleLoading && !coach && !admin && location.pathname !== "/session" && (
+      <nav className="athlete-dock" aria-label="Athlete shortcuts">
+        {athleteShortcuts.map(({to, label, path}) => (
+          <NavLink key={to} to={to} end onClick={closeMenu}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={path} />
+            </svg>
+            {label}
+          </NavLink>
+        ))}
+      </nav>
+    )}
     {aiCoachOpen && (coach || admin) && user && (
       <Suspense fallback={null}>
         <CoachAssistantDrawer

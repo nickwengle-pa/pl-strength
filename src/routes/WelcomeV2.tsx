@@ -83,40 +83,16 @@ export default function WelcomeV2() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-v2-surface-950 relative overflow-hidden">
-      {/* Atmospheric warm glow — subtle, not distracting */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 55% at 50% 38%, rgba(122,15,24,0.22) 0%, transparent 68%)",
-        }}
-      />
-
-      {/* Dragon watermark — hero mark, not just decoration */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 flex items-center justify-center pointer-events-none select-none"
-        style={{ top: "-6%" }}
-      >
-        <img
-          src="/assets/dragon.png"
-          alt=""
-          className="w-[78vw] max-w-[360px] opacity-[0.11]"
-          style={{ filter: "grayscale(30%)" }}
-        />
-      </div>
-
+    <div className="min-h-dvh flex flex-col border-t-[6px] border-v2-accent-700 bg-v2-surface-950">
       {/* Content */}
       <div
-        className={`relative z-10 flex flex-col flex-1 px-gutter-mobile transition-all duration-700 ease-v2-entrance ${
+        className={`mx-auto w-full max-w-md flex flex-col flex-1 px-gutter-mobile transition-all duration-700 ease-v2-entrance ${
           fadeIn ? "opacity-100 translate-y-0" : "opacity-0 translate-y-5"
         }`}
       >
         {/* Upper content — centered vertically in the remaining space */}
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-8 pt-14">
-          {/* Brand identity */}
+          <img src="/assets/dragon.png" width={104} height={104} alt="" />
           <div className="space-y-2">
             <div className="flex items-center justify-center gap-3">
               <div className="h-px w-7 bg-v2-accent-700" />
@@ -131,7 +107,7 @@ export default function WelcomeV2() {
           </div>
 
           {/* Quote — editorial left-border treatment */}
-          <blockquote className="max-w-[296px] text-left pl-4 border-l-2 border-v2-accent-700 space-y-2">
+          <blockquote className="max-w-sm text-left p-5 border-l-4 border-v2-accent-700 bg-v2-surface-900 space-y-2 mb-8">
             <p className="font-v2-heading text-v2-xl font-semibold text-v2-ink-200 leading-snug">
               {displayQuote.text}
             </p>

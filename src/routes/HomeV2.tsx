@@ -18,6 +18,8 @@ import {
   selfCheckInToAttendanceSheet,
   subscribeExerciseLibraryStatus,
   normalizeTeam,
+  subscribeProgramOutline,
+  type ProgramOutlineRecord,
   formatTeamLabel,
   type AttendanceCheckin,
   type AttendanceSheet,
@@ -29,6 +31,7 @@ import {
 } from "../lib/db";
 import { roundToPlate } from "../lib/tm";
 import OnboardingWizard from "../components/OnboardingWizard";
+import { getScheduledLift, LIFT_NAMES } from "../lib/liftSchedule";
 import { useDevice } from "../lib/device";
 
 const VIDEO_UPDATE_GLOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -117,12 +120,16 @@ export default function HomeV2() {
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [schedule, setSchedule] = useState<ProgramOutlineRecord["liftWeeks"]>();
+  useEffect(() => {
+    if (!isCoach) return subscribeProgramOutline((record) => setSchedule(record?.liftWeeks));
+  }, [isCoach]);
+  const scheduledLift = getScheduledLift(schedule, profile?.currentWeek);
   const [teamSelection, setTeamSelection] = useState<Team | "">(() => getStoredTeamSelection());
   const [checkinState, setCheckinState] = useState<AthleteCheckinViewState | null>(null);
   const [loadingCheckinState, setLoadingCheckinState] = useState(false);
   const [submittingCheckin, setSubmittingCheckin] = useState(false);
   const [checkinError, setCheckinError] = useState<string | null>(null);
-  const [checkinNotice, setCheckinNotice] = useState<string | null>(null);
   const [selfCheckinStatus, setSelfCheckinStatus] = useState<"idle" | "loading" | "present" | "error">("idle");
   const [selfCheckinError, setSelfCheckinError] = useState<string | null>(null);
   const [attendanceSheets, setAttendanceSheets] = useState<AttendanceSheet[]>([]);
@@ -176,7 +183,6 @@ export default function HomeV2() {
       setCheckinState(null);
       setLoadingCheckinState(false);
       setCheckinError(null);
-      setCheckinNotice(null);
       return;
     }
 
@@ -196,7 +202,6 @@ export default function HomeV2() {
     let active = true;
     setLoadingCheckinState(true);
     setCheckinError(null);
-    setCheckinNotice(null);
 
     (async () => {
       try {
@@ -472,11 +477,10 @@ export default function HomeV2() {
     return unsubscribe;
   }, [isCoach, profile?.uid]);
 
-  const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const totalWorkouts = athleteActivity.reduce((sum, a) => sum + a.weekCount, 0);
   const recentPRs = athleteActivity.flatMap(a =>
     a.recentSessions.filter(s => s.pr).map(s => ({ athlete: a.name, session: s }))
-  ).slice(0, 5);
+  ).sort((a, b) => (b.session.createdAt || 0) - (a.session.createdAt || 0));
 
   // Compute attendance stats from sheets
   const attendanceStats = useMemo(() => {
@@ -499,6 +503,7 @@ export default function HomeV2() {
     let weekPossible = 0;
     let todayPresent = 0;
     let todayTotal = 0;
+    const unchecked: { key: string; name: string; team: Team }[] = [];
     const todaySessions: string[] = [];
     const athleteWeekAttendance: Record<string, { attended: number; possible: number }> = {};
     const athleteOverallAttendance: Record<string, { attended: number; possible: number }> = {};
@@ -563,6 +568,11 @@ export default function HomeV2() {
         sheetTodayDates.forEach(d => {
           todayTotal += 1;
           if (records[d] === true) todayPresent += 1;
+          else unchecked.push({
+            key: sheet.team + ":" + athlete.id,
+            name: [athlete.firstName, athlete.lastName].filter(Boolean).join(" ") || "Unnamed athlete",
+            team: sheet.team,
+          });
         });
 
         // Athletes with no attendance in 14+ days
@@ -623,6 +633,7 @@ export default function HomeV2() {
       totalAthletes,
       todayPresent,
       todayTotal,
+      unchecked,
       todaySessions,
       todayScheduled: todayDates.length > 0,
       lowAttendanceAthletes: lowAttendanceAthletes.slice(0, 5),
@@ -652,7 +663,6 @@ export default function HomeV2() {
     !!profile &&
     (loadingCheckinState ||
       !!checkinError ||
-      !!checkinNotice ||
       Boolean(checkinState?.checkin) ||
       Boolean(checkinState?.scheduled));
 
@@ -667,13 +677,11 @@ export default function HomeV2() {
       return;
     }
     if (checkinState.checkin) {
-      setCheckinNotice("You're Already Checked In For Today.");
       return;
     }
 
     setSubmittingCheckin(true);
     setCheckinError(null);
-    setCheckinNotice(null);
 
     try {
       const created = await submitAthleteAttendanceCheckin({
@@ -690,20 +698,6 @@ export default function HomeV2() {
             checkin: created,
           }
           : prev
-      );
-      const isJuniorHighSelfApprove = checkinState.team === "football-junior-high";
-      setCheckinNotice(
-        isJuniorHighSelfApprove
-          ? created.sessionLabel
-            ? `Checked In For ${created.sessionLabel}.`
-            : "Checked In."
-          : created.status === "approved"
-            ? created.sessionLabel
-              ? `Checked In For ${created.sessionLabel}.`
-              : "Checked In."
-            : created.sessionLabel
-              ? `Check-In Submitted For ${created.sessionLabel}. Coach Verification Is Pending.`
-              : "Check-In Submitted. Coach Verification Is Pending."
       );
     } catch (err: any) {
       const code = err?.message ?? "";
@@ -789,6 +783,12 @@ export default function HomeV2() {
     return { week, cycle };
   };
 
+  const openLift = (lift: Lift) => {
+    const hasMax = (profile?.tm?.[lift] ?? 0) > 0;
+    navigate(hasMax ? "/session" : "/calculator", { state: { lift } });
+  };
+
+  const dateLabel = new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
   const ChevronRight = ({ className = "w-5 h-5" }: { className?: string }) => (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -806,124 +806,77 @@ export default function HomeV2() {
   );
 
   return (
-    <div className={isCoach ? "pb-12 min-h-screen bg-v2-surface-950 text-v2-ink-50 font-v2-body" : "pb-12 min-h-screen bg-v2-surface-950 text-v2-ink-50 font-v2-body"}>
+    <div className="pb-12 text-v2-ink-50 font-v2-body">
       {showOnboarding && profile && (
         <OnboardingWizard onComplete={handleOnboardingComplete} unit={profile.unit} />
       )}
 
-      <div className="container mt-6 space-y-6">
-        {/* Team Dashboard for Coaches */}
+      <div className={`mx-auto px-4 py-5 ${isCoach ? "max-w-6xl" : "max-w-2xl"}`}>
         {isCoach && (
-          <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-5 shadow-v2-elev-1">
-            <div className="mb-5 flex flex-col gap-1">
-              <div className="flex items-center gap-3">
-                <AccentBar className="h-px w-6 bg-v2-info-600" />
-                <span className="text-v2-xs uppercase tracking-[0.22em] text-v2-info-300 font-v2-body font-semibold">Coach View</span>
+          <div>
+            <div className="flex flex-wrap justify-between items-end gap-3 mb-5">
+              <div>
+                <p className="uppercase text-xs font-bold tracking-wider text-v2-accent-300">{dateLabel} · Coach</p>
+                <h1 className="mt-1 font-v2-heading">Team dashboard</h1>
               </div>
-              <h2 className="font-v2-heading text-v2-2xl uppercase tracking-wide text-v2-ink-50">Team Dashboard</h2>
-              <p className="text-v2-xs uppercase tracking-[0.18em] text-v2-ink-500">Weekly Snapshot</p>
+              <button type="button" className="flex min-h-touch items-center gap-3 border border-v2-surface-700 rounded-v2-sm px-4 font-semibold bg-v2-surface-900"
+                onClick={() => navigate("/roster")}>Roster <ChevronRight className="w-4 h-4" /></button>
             </div>
-
+            {loadingAttendance ? (
+              <p role="status" className="py-6">Loading attendance…</p>
+            ) : (
+              <section className="mb-4">
+                <div className="varsity-banner flex flex-wrap items-center gap-4 justify-between">
+                  <div>
+                    <h2 className="uppercase text-sm font-semibold tracking-wider">Today’s attendance</h2>
+                    {attendanceStats.todayScheduled ? (
+                      <>
+                        <div className="flex items-baseline gap-2 mt-1">
+                          <strong className="text-5xl varsity-heading">{attendanceStats.todayPresent} / {attendanceStats.todayTotal}</strong>
+                          <span className="font-semibold">present</span>
+                        </div>
+                        <p className="text-sm mt-1">{attendanceStats.todaySessions.join(" · ")}</p>
+                      </>
+                    ) : <p className="mt-1 text-xl font-semibold">No sessions scheduled today</p>}
+                  </div>
+                  <button type="button" className="bg-[#fff] text-black font-bold px-4 min-h-touch rounded-v2-sm flex items-center gap-2"
+                    onClick={() => navigate("/attendance")}>Open attendance <ChevronRight className="h-4 w-4" /></button>
+                </div>
+                {attendanceStats.unchecked.length > 0 && (
+                  <details className="bg-v2-surface-900 border border-v2-surface-800">
+                    <summary className="cursor-pointer px-4 py-3 font-semibold">
+                      {attendanceStats.unchecked.length} yet to be marked present
+                    </summary>
+                    <ul className="px-4 pb-3 grid gap-x-6 md:grid-cols-2 max-h-60 overflow-y-auto">
+                      {attendanceStats.unchecked.map((a) => (
+                        <li className="py-2 border-t border-v2-surface-800 flex justify-between gap-4" key={a.key}>
+                          {a.name} <span className="text-sm text-v2-ink-400">{formatTeamLabel(a.team)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
+            )}
             {(loadingActivity || loadingAttendance) ? (
-              <div className="py-8 text-center text-v2-sm text-v2-ink-300 font-v2-body">
-                Loading Team Activity...
-              </div>
+              <p role="status" className="py-6">Loading team activity…</p>
             ) : (
               <>
-                {isMobileLayout && (
-                  <div className="mb-4 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 px-3 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 transition-colors duration-v2-quick hover:border-v2-info-600 hover:text-v2-info-300"
-                      onClick={() => navigate('/attendance')}
-                    >
-                      Attendance
-                    </button>
-                    <button
-                      type="button"
-                      className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 px-3 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-ink-200 transition-colors duration-v2-quick hover:border-v2-info-600 hover:text-v2-info-300"
-                      onClick={() => navigate('/roster')}
-                    >
-                      Roster
-                    </button>
-                  </div>
-                )}
-
-                {/* Weekly Snapshot Cards */}
-                <div className="mb-5 grid grid-cols-2 gap-2 md:grid-cols-5">
-                  <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 p-3 text-center">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-v2-ink-500">Week Att %</div>
-                    <div className={`font-v2-mono tabular-nums text-v2-2xl font-bold ${attendanceStats.weekAttPct >= 85 ? 'text-v2-success-600' :
-                      attendanceStats.weekAttPct >= 70 ? 'text-v2-warn-500' :
-                        attendanceStats.weekAttPct > 0 ? 'text-v2-danger-600' : 'text-v2-ink-500'
-                      }`}>
-                      {attendanceStats.weekAttPct > 0 ? `${attendanceStats.weekAttPct}%` : '—'}
+                <dl className="mb-4 grid grid-cols-6 gap-y-4 border-y border-v2-surface-800 py-4 sm:grid-cols-5">
+                  {[
+                    ["Attendance", attendanceStats.weekSessionCount ? `${attendanceStats.weekAttPct}%` : "—", "This week"],
+                    ["Lift days", attendanceStats.weekSessionCount, "This week"],
+                    ["Present", attendanceStats.athletesPresentThisWeek, `Of ${attendanceStats.totalAthletes} this week`],
+                    ["Workouts", totalWorkouts, "Last 7 days"],
+                    ["PRs", recentPRs.length, "Last 7 days"],
+                  ].map(([label, value, range]) => (
+                    <div key={label} className="text-center col-span-2 [&:nth-last-child(-n+2)]:col-span-3 sm:!col-span-1">
+                      <dt className="text-xs font-bold uppercase tracking-wider text-v2-ink-400">{label}</dt>
+                      <dd className="varsity-heading text-3xl my-1">{value}</dd>
+                      <dd className="text-xs text-v2-ink-400">{range}</dd>
                     </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wider text-v2-ink-500">This Week</div>
-                  </div>
-                  <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 p-3 text-center">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-v2-ink-500">Sessions</div>
-                    <div className="font-v2-mono tabular-nums text-v2-2xl font-bold text-v2-info-300">
-                      {attendanceStats.weekSessionCount}
-                    </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wider text-v2-ink-500">This Week</div>
-                  </div>
-                  <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 p-3 text-center">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-v2-ink-500">Present</div>
-                    <div className="font-v2-mono tabular-nums text-v2-2xl font-bold text-v2-success-600">
-                      {attendanceStats.athletesPresentThisWeek}
-                    </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wider text-v2-ink-500">Of {attendanceStats.totalAthletes}</div>
-                  </div>
-                  <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 p-3 text-center">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-v2-ink-500">Workouts</div>
-                    <div className="font-v2-mono tabular-nums text-v2-2xl font-bold text-v2-info-300">
-                      {totalWorkouts}
-                    </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wider text-v2-ink-500">Last 7 Days</div>
-                  </div>
-                  <div className="col-span-2 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 p-3 text-center md:col-span-1">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-v2-ink-500">PRs</div>
-                    <div className="font-v2-mono tabular-nums text-v2-2xl font-bold text-v2-warn-500">
-                      {recentPRs.length}
-                    </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wider text-v2-ink-500">This Week</div>
-                  </div>
-                </div>
-
-                {/* Today's Attendance Quick Look */}
-                <div className="mb-3 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 px-4 py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <AccentBar className="h-px w-4 bg-v2-info-600" />
-                        <h3 className="font-v2-heading text-v2-sm uppercase tracking-[0.18em] text-v2-ink-100">Today's Attendance</h3>
-                      </div>
-                      {attendanceStats.todayScheduled ? (
-                        <p className="mt-1 text-v2-xs text-v2-ink-300 font-v2-body">
-                          {attendanceStats.todaySessions.length > 0
-                            ? attendanceStats.todaySessions.join(' • ')
-                            : 'Session scheduled'}
-                          {' — '}
-                          <span className="font-v2-mono tabular-nums font-semibold text-v2-success-600">{attendanceStats.todayPresent}</span>
-                          {' of '}
-                          <span className="font-v2-mono tabular-nums font-semibold text-v2-ink-100">{attendanceStats.todayTotal}</span>
-                          {' checked in'}
-                        </p>
-                      ) : (
-                        <p className="mt-1 text-v2-xs text-v2-ink-500">No sessions scheduled today.</p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="min-h-touch rounded-v2-sm border border-v2-info-600 bg-transparent px-3 text-v2-xs font-semibold uppercase tracking-[0.18em] text-v2-info-300 transition-colors duration-v2-quick hover:bg-v2-info-600 hover:text-v2-ink-50"
-                      onClick={() => navigate('/attendance')}
-                    >
-                      Go To Attendance
-                    </button>
-                  </div>
-                </div>
-
+                  ))}
+                </dl>
                 {/* Needs Attention Alert */}
                 {(attendanceStats.lowAttendanceAthletes.length > 0 || attendanceStats.inactiveAthletes.length > 0) && (
                   <details className="group mb-3 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950/60 px-4 py-3">
@@ -944,7 +897,7 @@ export default function HomeV2() {
                           {attendanceStats.lowAttendanceAthletes.map((a) => (
                             <div key={`low-${a.name}`} className="mb-1 flex items-center justify-between rounded-v2-sm border border-v2-danger-600/40 bg-v2-danger-600/10 px-3 py-1.5 text-v2-xs">
                               <span className="font-medium text-v2-ink-100">{a.name}</span>
-                              <span className="font-v2-mono tabular-nums font-semibold text-v2-danger-600">{a.pct}%</span>
+                              <span className="font-v2-mono tabular-nums font-semibold text-v2-danger-300">{a.pct}%</span>
                             </div>
                           ))}
                         </div>
@@ -1087,7 +1040,7 @@ export default function HomeV2() {
                       <ChevronDown className="h-4 w-4 text-v2-ink-500 transition-transform group-open:rotate-180" />
                     </summary>
                     <div className="mt-3 space-y-1">
-                      {recentPRs.map((pr, idx) => (
+                      {recentPRs.slice(0, 5).map((pr, idx) => (
                         <div
                           key={idx}
                           className="flex flex-col gap-1 rounded-v2-sm border border-v2-success-600/40 bg-v2-success-600/10 px-3 py-2 text-v2-xs sm:flex-row sm:items-center sm:justify-between"
@@ -1096,7 +1049,7 @@ export default function HomeV2() {
                             <span className="font-semibold text-v2-ink-100">{pr.athlete}</span>
                             <span className="ml-2 uppercase tracking-wider text-v2-ink-500">{pr.session.lift} • Wk{pr.session.week}</span>
                           </div>
-                          <div className="font-v2-mono tabular-nums font-semibold text-v2-success-600">
+                          <div className="font-v2-mono tabular-nums font-semibold text-v2-success-300">
                             {pr.session.amrap?.reps || 0}×{pr.session.amrap?.weight || 0} → {roundToPlate(pr.session.est1rm || 0, pr.session.unit, pr.session.unit === "lb" ? 5 : 2.5)} {pr.session.unit}
                           </div>
                         </div>
@@ -1111,9 +1064,9 @@ export default function HomeV2() {
 
         {/* Athlete View - V2 Athletic Minimalism */}
         {!isCoach && profile && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {showCheckinPanel && (
-              <div className="rounded-v2-md border border-v2-accent-700/60 bg-v2-surface-900 p-5 shadow-v2-elev-2">
+              <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
                     <AccentBar className="h-px w-6 bg-v2-accent-700" />
@@ -1129,7 +1082,7 @@ export default function HomeV2() {
                 </div>
 
                 {checkinState && (
-                  <p className="mt-2 text-v2-xs uppercase tracking-[0.18em] text-v2-ink-500">
+                  <p className="sr-only">
                     {checkinDateLabel}
                   </p>
                 )}
@@ -1137,10 +1090,10 @@ export default function HomeV2() {
                 {loadingCheckinState ? (
                   <p className="mt-3 text-v2-sm text-v2-ink-300">Checking Today's Attendance Window...</p>
                 ) : checkinError ? (
-                  <p className="mt-3 text-v2-sm font-semibold text-v2-danger-600">{checkinError}</p>
+                  <p className="mt-3 text-v2-sm font-semibold text-v2-danger-300">{checkinError}</p>
                 ) : checkinState?.checkin ? (
                   <div className="mt-3 rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 px-3 py-2">
-                    <p className="text-v2-sm font-semibold text-v2-ink-50">
+                    <p role="status" className="text-v2-sm font-semibold text-v2-ink-50">
                       {checkinState?.team === "football-junior-high" && checkinStatus !== "rejected"
                         ? "You're Checked In."
                         : checkinStatus === "approved"
@@ -1154,17 +1107,11 @@ export default function HomeV2() {
                         Session: {checkinSessionLabel}
                       </p>
                     )}
-                    {checkinNotice && (
-                      <p className="mt-1 text-v2-xs text-v2-ink-300">{checkinNotice}</p>
-                    )}
                   </div>
                 ) : checkinState?.scheduled && !checkinState.locked ? (
                   <div className="mt-3 space-y-3">
                     <p className="text-v2-sm text-v2-ink-200">
-                      Tap Once When You're In The Weight Room.
-                      {checkinState.nextSession?.label
-                        ? ` You're Checking Into ${checkinState.nextSession.label}.`
-                        : ""}
+                      {checkinState.nextSession?.label ? checkinState.nextSession.label + " · " : ""}Check in from the weight room.
                     </p>
                     <button
                       type="button"
@@ -1189,7 +1136,7 @@ export default function HomeV2() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
                     <AccentBar className="h-px w-6 bg-v2-success-600" />
-                    <h2 className="font-v2-heading text-v2-sm uppercase tracking-[0.22em] text-v2-success-600">
+                    <h2 className="font-v2-heading text-v2-sm uppercase tracking-[0.22em] text-v2-success-300">
                       Lift Day Check-In
                     </h2>
                   </div>
@@ -1205,12 +1152,12 @@ export default function HomeV2() {
                   <p className="mt-3 text-v2-sm text-v2-ink-300">Loading...</p>
                 ) : selfCheckinStatus === "present" ? (
                   <div className="mt-3 rounded-v2-sm border border-v2-surface-700 bg-v2-surface-800 px-3 py-2">
-                    <p className="text-v2-sm font-semibold text-v2-success-600">You're Checked In For Today.</p>
+                    <p className="text-v2-sm font-semibold text-v2-success-300">You're Checked In For Today.</p>
                     <p className="mt-0.5 text-v2-xs text-v2-ink-500">Attendance recorded. Keep lifting.</p>
                   </div>
                 ) : selfCheckinStatus === "error" ? (
                   <div className="mt-3 space-y-2">
-                    <p className="text-v2-sm font-semibold text-v2-danger-600">{selfCheckinError ?? "Check-in failed. Try again."}</p>
+                    <p className="text-v2-sm font-semibold text-v2-danger-300">{selfCheckinError ?? "Check-in failed. Try again."}</p>
                     <button
                       type="button"
                       className="w-full min-h-touch-lg rounded-v2-md bg-v2-success-600 px-4 py-3 font-v2-heading text-v2-base font-bold uppercase tracking-[0.18em] text-v2-ink-50 transition-colors duration-v2-quick hover:bg-v2-success-600/90 disabled:opacity-65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-v2-success-600 focus-visible:ring-offset-2 focus-visible:ring-offset-v2-surface-950"
@@ -1234,96 +1181,57 @@ export default function HomeV2() {
               </div>
             )}
 
-            {/* Hero */}
-            <div className="py-2 text-center">
-              <div className="flex items-center justify-center gap-3">
-                <AccentBar />
-                <span className="text-v2-xs uppercase tracking-[0.22em] text-v2-accent-300 font-semibold">Athlete</span>
-                <AccentBar />
+            <div className="flex items-end flex-wrap justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-v2-accent-300">{dateLabel}</div>
+                <h1 className="font-v2-heading break-words mt-1">Hi, {profile.firstName || "Athlete"}</h1>
               </div>
-              <h1 className="mt-3 font-v2-heading text-v2-3xl font-bold uppercase tracking-wide text-v2-ink-50">
-                {profile.firstName || 'Athlete'}
-              </h1>
-              <p className="mt-1 text-v2-xs uppercase tracking-[0.22em] text-v2-ink-500">Select Your Lift</p>
+              <button className="min-h-touch font-semibold text-v2-accent-300 underline underline-offset-4"
+                onClick={() => navigate("/program-outline")}>Daily lifts</button>
             </div>
-
-            {/* Lift Cards - BIG BUTTONS for mobile */}
-            <div className="grid gap-3">
-              {/* TURF Button - Before lifts */}
-              <button
-                className="flex min-h-touch-lg w-full items-center justify-between rounded-v2-md border border-v2-success-600/60 bg-v2-surface-900 px-5 py-4 font-v2-body font-bold text-v2-ink-50 transition-all duration-v2-quick hover:border-v2-success-600 hover:bg-v2-surface-800 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-v2-success-600 focus-visible:ring-offset-2 focus-visible:ring-offset-v2-surface-950"
-                onClick={() => navigate('/turf')}
-              >
-                <div className="text-left">
-                  <div className="flex items-center gap-2">
-                    <AccentBar className="h-px w-4 bg-v2-success-600" />
-                    <div className="font-v2-heading text-v2-lg font-bold uppercase tracking-[0.18em]">Turf</div>
-                  </div>
-                  <div className="mt-1 text-v2-xs uppercase tracking-[0.18em] text-v2-success-600">Warmup & Plyos</div>
-                </div>
-                <ChevronRight className="h-6 w-6 text-v2-success-600" />
+            {scheduledLift && (
+              <section className="varsity-banner">
+                <p className="text-sm font-semibold">Today · Cycle {getLiftStatus(scheduledLift).cycle} · Week {getLiftStatus(scheduledLift).week}</p>
+                <h2 className="varsity-heading text-4xl my-2">{LIFT_NAMES[scheduledLift]}</h2>
+                {!!profile.tm?.[scheduledLift] && (
+                  <p>{profile.tm[scheduledLift]} {profile.unit} training max</p>
+                )}
+                <button type="button" className="flex items-center justify-between mt-4 px-4 w-full min-h-[48px] rounded-v2-sm bg-[#fff] text-black font-bold"
+                  onClick={() => openLift(scheduledLift)}>
+                  {profile.tm?.[scheduledLift] ? "Start workout" : "Set training max"} <ChevronRight />
+                </button>
+              </section>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button className="bg-v2-surface-900 border border-v2-surface-800 px-3 py-3 rounded-v2-sm text-left"
+                onClick={() => navigate("/turf")}>
+                <span className="block uppercase tracking-wider font-semibold text-xs text-v2-ink-400">Before lifting</span>
+                <span className="text-lg font-bold">Turf warmup</span>
               </button>
-
-              {(['squat', 'bench', 'deadlift'] as Lift[]).map(lift => {
+              <button className="bg-v2-surface-900 border border-v2-surface-800 px-3 py-3 rounded-v2-sm text-left"
+                onClick={() => navigate("/accessory")}>
+                <span className="block uppercase tracking-wider font-semibold text-xs text-v2-ink-400">After lifting</span>
+                <span className="text-lg font-bold">Accessories</span>
+              </button>
+            </div>
+            <section>
+              <h2 className="varsity-heading text-2xl py-2">Choose a lift</h2>
+              {(["squat","bench","deadlift"] as Lift[]).map((lift) => {
                 const { week, cycle } = getLiftStatus(lift);
-                const liftName = lift === 'bench' ? 'BENCH' : lift === 'squat' ? 'SQUAT' : 'DEADLIFT';
-                const hasTm = (profile?.tm?.[lift] ?? 0) > 0;
-                const tmValue = profile?.tm?.[lift] ?? 0;
-
-                // V2 color mapping per lift (matches SummaryV2 convention): squat→accent, bench→info, deadlift→warn
-                const liftBorder = lift === 'squat'
-                  ? 'border-v2-accent-700/60 hover:border-v2-accent-700 focus-visible:ring-v2-accent-500'
-                  : lift === 'bench'
-                    ? 'border-v2-info-600/60 hover:border-v2-info-600 focus-visible:ring-v2-info-600'
-                    : 'border-v2-warn-500/60 hover:border-v2-warn-500 focus-visible:ring-v2-warn-500';
-                const liftAccentText = lift === 'squat' ? 'text-v2-accent-300' : lift === 'bench' ? 'text-v2-info-300' : 'text-v2-warn-500';
-                const liftAccentBar = lift === 'squat' ? 'bg-v2-accent-700' : lift === 'bench' ? 'bg-v2-info-600' : 'bg-v2-warn-500';
-
+                const max = profile?.tm?.[lift];
                 return (
-                  <button
-                    key={lift}
-                    className={`flex min-h-touch-lg w-full items-center justify-between rounded-v2-md border bg-v2-surface-900 px-5 py-4 font-v2-body font-bold text-v2-ink-50 transition-all duration-v2-quick hover:bg-v2-surface-800 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-v2-surface-950 ${liftBorder}`}
-                    onClick={() => {
-                      if (hasTm) {
-                        navigate('/session', { state: { lift } });
-                      } else {
-                        navigate('/calculator', { state: { lift } });
-                      }
-                    }}
-                  >
-                    <div className="text-left">
-                      <div className="flex items-center gap-2">
-                        <div className={`h-px w-4 ${liftAccentBar}`} aria-hidden="true" />
-                        <div className="font-v2-heading text-v2-lg font-bold uppercase tracking-[0.18em]">{liftName}</div>
-                      </div>
-                      {hasTm ? (
-                        <div className={`mt-1 text-v2-xs uppercase tracking-[0.18em] ${liftAccentText}`}>
-                          Week <span className="font-v2-mono tabular-nums">{week}</span> • TM: <span className="font-v2-mono tabular-nums font-bold text-v2-ink-50">{tmValue}</span> {profile.unit}
-                        </div>
-                      ) : (
-                        <div className="mt-1 text-v2-xs uppercase tracking-[0.18em] text-v2-warn-500">Set Up TM</div>
-                      )}
-                    </div>
-                    <ChevronRight className={`h-6 w-6 ${liftAccentText}`} />
+                  <button key={lift} type="button" className="flex items-center justify-between gap-2 py-3 w-full text-left border-t border-v2-surface-800 hover:text-v2-accent-300"
+                    onClick={() => openLift(lift)}>
+                    <span className="flex-1">
+                      <span className="block font-bold text-lg">{LIFT_NAMES[lift]}</span>
+                      <span className="text-v2-ink-400 text-sm">Cycle {cycle} · Week {week}</span>
+                    </span>
+                    <strong>{max ? `${max} ${profile.unit} TM` : "Set up TM"}</strong>
+                    <ChevronRight className="h-5 w-5 text-v2-accent-300" />
                   </button>
-                )
+                );
               })}
-
-              {/* ACCESSORY Button - After lifts */}
-              <button
-                className="flex min-h-touch-lg w-full items-center justify-between rounded-v2-md border border-v2-warn-500/60 bg-v2-surface-900 px-5 py-4 font-v2-body font-bold text-v2-ink-50 transition-all duration-v2-quick hover:border-v2-warn-500 hover:bg-v2-surface-800 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-v2-warn-500 focus-visible:ring-offset-2 focus-visible:ring-offset-v2-surface-950"
-                onClick={() => navigate('/accessory')}
-              >
-                <div className="text-left">
-                  <div className="flex items-center gap-2">
-                    <AccentBar className="h-px w-4 bg-v2-warn-500" />
-                    <div className="font-v2-heading text-v2-lg font-bold uppercase tracking-[0.18em]">Accessory</div>
-                  </div>
-                  <div className="mt-1 text-v2-xs uppercase tracking-[0.18em] text-v2-warn-500">Today's Extra Work</div>
-                </div>
-                <ChevronRight className="h-6 w-6 text-v2-warn-500" />
-              </button>
-            </div>
+            </section>
 
             {/* Quick Links - only show if TMs are set */}
             {(profile?.tm?.squat || profile?.tm?.bench || profile?.tm?.deadlift) && (
@@ -1351,7 +1259,7 @@ export default function HomeV2() {
                   className={[
                     "relative min-h-touch rounded-v2-sm border px-4 py-2 text-v2-xs font-semibold uppercase tracking-[0.18em] transition-colors duration-v2-quick",
                     showVideoUpdateGlow
-                      ? "border-v2-success-600 text-v2-success-600 shadow-[0_0_12px_rgba(16,185,129,0.55)] animate-pulse hover:border-v2-success-600 hover:text-v2-ink-50"
+                      ? "border-v2-success-600 text-v2-success-300 hover:border-v2-success-600 hover:text-v2-ink-50"
                       : "border-v2-surface-700 text-v2-ink-300 hover:border-v2-accent-700 hover:text-v2-ink-50",
                   ].join(" ")}
                 >

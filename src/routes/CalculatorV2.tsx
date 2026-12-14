@@ -470,16 +470,6 @@ export default function CalculatorV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 pb-8 relative overflow-hidden">
-      {/* Atmospheric warm glow — subtle crimson wash under the header */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-64 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 60% at 50% 0%, rgba(122,15,24,0.18) 0%, transparent 70%)",
-        }}
-      />
-
       <ConfirmModal
         isOpen={clearConfirmOpen}
         title="Clear Training Max"
@@ -528,7 +518,7 @@ export default function CalculatorV2() {
       )}
 
       <div className="relative z-10 px-4 py-5 space-y-4 max-w-lg mx-auto">
-        {/* Lift Selector — three hard-edge tiles */}
+        {/* Select a lift */}
         <div className="grid grid-cols-3 gap-1">
           {lifts.map((l) => {
             const isActive = lift === l;
@@ -671,7 +661,7 @@ export default function CalculatorV2() {
                 <div className="font-v2-body text-v2-xs text-v2-ink-500 uppercase tracking-[0.2em] font-semibold">
                   Est. 1RM
                 </div>
-                <div className="font-v2-mono text-v2-3xl font-bold text-v2-ink-50 tabular-nums mt-1">
+                <div className="varsity-heading text-v2-3xl text-v2-ink-50 tabular-nums mt-1">
                   {estimated1rm ? formatNumber(estimated1rm) : "—"}
                 </div>
                 <div className="font-v2-body text-v2-xs text-v2-ink-600 uppercase tracking-wide">
@@ -682,7 +672,7 @@ export default function CalculatorV2() {
                 <div className="font-v2-body text-v2-xs text-v2-ink-500 uppercase tracking-[0.2em] font-semibold">
                   Training Max
                 </div>
-                <div className="font-v2-mono text-v2-3xl font-bold text-v2-accent-400 tabular-nums mt-1">
+                <div className="varsity-heading text-v2-3xl text-v2-accent-400 tabular-nums mt-1">
                   {trainingMax !== null ? trainingMax : "—"}
                 </div>
                 <div className="font-v2-body text-v2-xs text-v2-ink-600 uppercase tracking-wide">
@@ -692,7 +682,12 @@ export default function CalculatorV2() {
             </div>
           </div>
 
-          {/* Save Button */}
+          {/* Saving a remax also starts the next training block. */}
+          {profile?.tm?.[lift] != null && (
+            <p className="px-4 py-3 text-sm text-v2-ink-300">
+              Saving a new max starts this lift at Cycle 1, Week 1.
+            </p>
+          )}
           <div className="p-4 space-y-2 border-t border-v2-surface-800">
             <button
               className="w-full min-h-touch-lg py-4 bg-v2-accent-700 hover:bg-v2-accent-800 active:bg-v2-accent-900 text-v2-ink-50 font-v2-heading text-v2-lg font-bold uppercase tracking-widest transition-all duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed"
@@ -704,7 +699,7 @@ export default function CalculatorV2() {
 
             {(profile?.tm?.[lift] || profile?.oneRm?.[lift]) && (
               <button
-                className="w-full py-2 text-v2-ink-500 font-v2-body text-v2-xs font-semibold uppercase tracking-[0.18em] hover:text-v2-danger-400 transition-colors duration-v2-quick"
+                className="w-full min-h-touch py-2 text-v2-ink-500 font-v2-body text-v2-xs font-semibold uppercase tracking-[0.18em] hover:text-v2-danger-400 transition-colors duration-v2-quick"
                 onClick={() => setClearConfirmOpen(true)}
                 disabled={saving}
               >

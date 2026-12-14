@@ -15,6 +15,7 @@ import {
   bestEst1RM,
   recentSessions,
   defaultEquipment,
+  normalizeEquipment,
   getStoredTeamSelection,
   type Team,
   type Profile,
@@ -23,7 +24,8 @@ import {
 import CoachTips from "../components/CoachTips";
 import TrendMini from "../components/TrendMini";
 import { useActiveAthlete } from "../context/ActiveAthleteContext";
-import { PlateCalculatorDisplay } from "../components/PlateMath";
+import { PlateCalculatorDisplay, computePlatePlan, flattenPlatesForVisual } from "../components/PlateMath";
+import "./session.css";
 import { useDevice } from "../lib/device";
 import { useAuth } from "../lib/auth";
 import { useToast } from "../context/ToastContext";
@@ -345,7 +347,7 @@ export default function SessionV2() {
     }
     const estimate = estimate1RM(lastWorkWeight, amrapReps);
     setEst(roundToPlate(estimate, unit, step));
-  }, [amrapReps, work, tm, lastWorkWeight]);
+  }, [amrapReps, work, tm, lastWorkWeight, unit, step]);
 
   useEffect(() => {
     if (coachLoading) return;
@@ -560,6 +562,7 @@ export default function SessionV2() {
       showToast("Unable to save session right now. Please try again.", "error");
       savingRef.current = false;
     } finally {
+      savingRef.current = false;
       setSaving(false);
       autoAdvanceRef.current = false;
     }
@@ -597,13 +600,14 @@ export default function SessionV2() {
   const toggleSessionMode = async () => {
     const newMode = sessionMode === "simple" ? "full" : "simple";
     setSessionMode(newMode);
-    setCurrentSetIndex(0);
-
     if (profile) {
-      const updatedProfile: Profile = { ...profile, sessionMode: newMode };
-      await saveProfile(updatedProfile, { skipLocal: Boolean(targetUid), requireRemote: true });
-      setProfile(updatedProfile);
-      notifyProfileChange();
+      const updated = { ...profile, sessionMode: newMode } as Profile;
+      setProfile(updated);
+      try {
+        await saveProfile(updated, { skipLocal: Boolean(targetUid), requireRemote: true });
+      } catch {
+        showToast("View changed for this session. Could not save your preference.", "error");
+      }
     }
   };
 
@@ -672,38 +676,52 @@ export default function SessionV2() {
     .filter((value): value is number => typeof value === "number" && !Number.isNaN(value));
   const prevBest = estSeries.length ? Math.max(...estSeries) : 0;
 
+  const [timerPaused, setTimerPaused] = useState(false);
+  const [timerDuration, setTimerDuration] = useState(150);
+  const [failedReps, setFailedReps] = useState<number | null>(null);
+  const endTime = useRef(0);
+
+  // A different workout starts at the first set. Changing the view leaves the set and timer intact.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset only when the workout identity changes.
   useEffect(() => {
-    if (!timerActive || restTimer <= 0) {
-      setTimerActive(false);
-      return;
-    }
+    setCurrentSetIndex(0);
+    setTimerActive(false);
+    setFailedReps(null);
+  }, [lift, week, cycle, targetUid, sessionTeam]);
 
-    const interval = setInterval(() => {
-      setRestTimer(prev => {
-        if (prev <= 1) {
-          setTimerActive(false);
-          if ('vibrate' in navigator) {
-            navigator.vibrate([200, 100, 200]);
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [timerActive, restTimer]);
+  useEffect(() => {
+    if (!timerActive || timerPaused) return;
+    const timer = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((endTime.current - Date.now()) / 1000));
+      setRestTimer(left);
+      if (left === 0) {
+        setTimerActive(false);
+        navigator.vibrate?.([200, 100, 200]);
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [timerActive, timerPaused]);
 
   const startRestTimer = (seconds: number) => {
+    endTime.current = Date.now() + seconds * 1000;
+    setTimerDuration(seconds);
     setRestTimer(seconds);
+    setTimerPaused(false);
     setTimerActive(true);
   };
+  const formatTime = (n: number) => Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
+  const modeSwitch = (
+    <div className="inline-flex rounded-v2-sm border border-v2-surface-700 p-0.5 text-sm font-semibold" role="group" aria-label="Session view">
+      {(["simple", "full"] as const).map(mode => (
+        <button type="button" key={mode} aria-pressed={mode === (tm ? sessionMode : "full")}
+          disabled={!tm && mode === "simple"} onClick={() => { if (sessionMode !== mode) void toggleSessionMode(); }}
+          className={"capitalize px-3 min-h-touch rounded-v2-sm " + (mode === (tm ? sessionMode : "full") ? "bg-v2-ink-50 text-v2-surface-950" : "text-v2-ink-300")}>
+          {mode}
+        </button>
+      ))}
+    </div>
+  );
 
   const handleApplyParsedLog = (parsed: { lift?: Lift; amrapReps?: number; note?: string }) => {
     if (parsed.lift && parsed.lift !== lift) {
@@ -724,8 +742,6 @@ export default function SessionV2() {
   const liftLabel = LIFT_LABELS[lift];
   const cycleNumber = cycle;
   const quickStats = [
-    { label: "Lift", value: liftLabel },
-    { label: "Week", value: `Cycle ${cycleNumber} / Week ${week} | ${theme.name}` },
     {
       label: "Training Max",
       value: tm && Number.isFinite(tm) ? `${tm} ${unit}` : "Set in Calculator",
@@ -800,6 +816,33 @@ export default function SessionV2() {
     const currentSet = allSets[currentSetIndex];
     const isLastSet = currentSetIndex === allSets.length - 1;
     const isAMRAPSet = currentSet?.phase === 'work' && currentSetIndex === allSets.length - 1;
+    const equipment = normalizeEquipment(profile?.equipment);
+    const bars = equipment.bars[unit];
+    const bar = bars.find(b => b.id === equipment.activeBarId[unit]) ?? bars[0];
+    const plan = computePlatePlan(currentSet.weight, bar?.weight ?? 0, equipment.plates[unit]);
+    const plates = plan && plan.perSide.reduce((n,p) => n+p.count,0) <= 8 ? flattenPlatesForVisual(plan.perSide) : [];
+    const next = allSets[currentSetIndex+1];
+    const complete = (missed?: number) => {
+      const { phase, index } = currentSet;
+      if (missed === undefined) {
+        if (phase === "warm") setWarmStatus(index,"S");
+        else setWorkStatus(index,"S");
+        if (phase === "work" && next) startRestTimer(150);
+      } else {
+        if (phase === "warm") setWarmActual(index,String(missed));
+        else setWorkActual(index,String(missed));
+      }
+      setFailedReps(null);
+      if (next) setCurrentSetIndex(currentSetIndex + 1);
+    };
+    const counter = (value:number, change:(n:number)=>void, max=999) => (
+      <div className="ws-actions ws-counter">
+        <button aria-label="Remove a rep" disabled={!value} onClick={() => change(value-1)}>−</button>
+        <output>{value}</output>
+        <button aria-label="Add a rep" disabled={value>=max} onClick={() => change(value+1)}>+</button>
+      </div>
+    );
+
 
     return (
       <>
@@ -834,219 +877,112 @@ export default function SessionV2() {
           </div>
         )}
 
-        <div
-          className={`fixed inset-0 z-50 text-v2-ink-50 flex flex-col overflow-hidden relative ${
-            currentSet?.phase === 'warm'
-              ? 'bg-v2-info-900'
-              : 'bg-v2-surface-950'
-          }`}
-        >
-          {currentSet?.phase === 'work' && (
-            <div
-              className="absolute inset-0 bg-center bg-contain bg-no-repeat opacity-10 pointer-events-none"
-              style={{ backgroundImage: 'url(/assets/dragon.png)' }}
-            />
-          )}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-v2-surface-800 flex-shrink-0 relative">
-          <div>
-            <div className="text-[11px] font-v2-heading uppercase tracking-[0.22em] text-v2-ink-500">Cycle {cycleNumber} · Week {week}</div>
-            <div className="text-lg font-v2-heading uppercase tracking-[0.08em] font-bold text-v2-ink-50">{LIFT_LABELS[lift]}</div>
-          </div>
-          <div className="flex items-center gap-2">
-            <SessionHelpTrigger onClick={() => setAiSheetTab("qa")} />
-            <button
-              onClick={toggleSessionMode}
-              className="min-h-touch px-3 py-1.5 bg-v2-surface-900 hover:bg-v2-surface-800 border border-v2-surface-800 rounded-v2-sm font-v2-heading uppercase tracking-[0.12em] text-xs text-v2-ink-300 duration-v2-quick"
-            >
-              Full View
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto overflow-x-hidden relative">
-          <div className="px-4 py-2 text-center">
-            <div className={`font-v2-heading text-2xl font-bold uppercase tracking-[0.18em] ${
-              currentSet?.phase === 'warm' ? 'text-v2-info-300' : 'text-v2-accent-300'
-            }`}>
-              {currentSet?.phase === 'warm' ? 'Warm-Up' : 'Work Set'} {currentSetIndex + 1}/{allSets.length}
+        <div className="ws">
+          <div className="ws-pad">
+            <div className="ws-line">
+              <span className="ws-label">Cycle {cycle} · Week {week} · {theme.name}</span>
+              <SessionHelpTrigger onClick={() => setAiSheetTab("qa")} />
+            </div>
+            <div className="ws-line"><h1>{liftLabel}</h1>{modeSwitch}</div>
+            {isCoach && <p>{heroBadge}</p>}
+            <div className="ws-steps">
+              {allSets.map((set,i) => (
+                <button key={i} aria-label={"Set " + (i+1)} aria-current={i===currentSetIndex ? "step" : undefined}
+                  disabled={timerActive} data-status={(set.phase==="warm" ? warmOutcomes : workOutcomes)[set.index]?.status}
+                  onClick={() => setCurrentSetIndex(i)} />
+              ))}
             </div>
           </div>
-
-          {currentSet && (
-            <div className="px-4 py-2 space-y-3">
-              <div className="text-center space-y-3">
-                <div className="flex items-end justify-center gap-2 leading-none">
-                  <div className="font-v2-mono tabular-nums text-7xl font-bold text-v2-ink-50">{currentSet.weight}</div>
-                  <div className="pb-2 text-2xl font-v2-heading uppercase tracking-[0.14em] text-v2-ink-300">{unit}</div>
-                </div>
-                {Number.isFinite(currentSet.weight) && currentSet.weight > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setPlateCalcTarget(currentSet.weight)}
-                    className="mx-auto inline-flex items-center gap-2 rounded-full bg-v2-surface-900 border border-v2-surface-800 px-3 py-1 font-v2-heading uppercase tracking-[0.14em] text-[11px] font-semibold text-v2-ink-300 hover:bg-v2-surface-800 duration-v2-quick"
-                  >
-                    Plate Calc
-                  </button>
-                )}
-                <div className="text-base mt-1 text-v2-ink-300">
-                  <span className="font-v2-mono tabular-nums">
-                    {currentSet.phase === 'warm'
-                      ? `${warmRepLabels[currentSet.index]} reps`
-                      : `${workRepLabels[week][currentSet.index]} reps`
-                    }
-                  </span>
-                  {" "}<span className="text-v2-ink-500">•</span>{" "}
-                  <span className="font-v2-mono tabular-nums">{Math.round(currentSet.pct * 100)}%</span>{" "}
-                  <span className="font-v2-heading uppercase tracking-[0.14em] text-xs text-v2-ink-500">TM</span>
-                </div>
-                {isAMRAPSet && (
-                  <>
-                    <div className="mt-3 mx-4 px-4 py-2 rounded-v2-md border bg-v2-danger-950/40 border-v2-danger-700">
-                      <div className="font-v2-heading uppercase tracking-[0.2em] text-lg font-bold text-v2-danger-300">AMRAP Set</div>
-                      <div className="text-[11px] mt-1 text-v2-ink-300">Leave 1-2 reps in reserve</div>
-                    </div>
-                    <div className="mt-3 mx-4 px-4 py-3 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Reps Completed</span>
-                        <AmrapVoiceTrigger onClick={() => setAiSheetTab("log")} />
-                      </div>
-                      <div className="flex items-center justify-center gap-4">
-                        <button
-                          onClick={() => setAmrapReps(prev => Math.max(0, prev - 1))}
-                          className="w-12 h-12 rounded-full bg-v2-surface-800 border border-v2-surface-800 text-2xl font-bold text-v2-ink-50 active:bg-v2-surface-900 duration-v2-quick"
-                        >
-                          −
-                        </button>
-                        <div className="font-v2-mono tabular-nums text-5xl font-bold w-20 text-center text-v2-ink-50">{amrapReps}</div>
-                        <button
-                          onClick={() => setAmrapReps(prev => prev + 1)}
-                          className="w-12 h-12 rounded-full bg-v2-surface-800 border border-v2-surface-800 text-2xl font-bold text-v2-ink-50 active:bg-v2-surface-900 duration-v2-quick"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
+          {timerActive ? (
+            <div className="ws-hero ws-clock">
+              <span className="ws-label">{timerPaused ? "Paused" : "Rest"} · Before set {currentSetIndex+1}</span>
+              <div className="ws-weight" role="timer"><b>{formatTime(restTimer)}</b></div>
+              <progress value={restTimer} max={timerDuration} aria-label="Rest remaining" />
+              <div className="ws-actions">
+                <button onClick={() => {
+                  if (timerPaused) endTime.current = Date.now() + restTimer * 1000;
+                  setTimerPaused(!timerPaused);
+                }}>{timerPaused ? "Resume" : "Pause"}</button>
+                <button onClick={() => {
+                  endTime.current += 30000;
+                  setRestTimer(t => t+30);
+                  setTimerDuration(t => t+30);
+                }}>+30 sec</button>
               </div>
-
-              {timerActive && (
-                <div className="text-center space-y-2 py-4">
-                  <div className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Rest Timer</div>
-                  <div className="font-v2-mono tabular-nums text-6xl font-bold text-v2-warn-300">
-                    {formatTime(restTimer)}
+            </div>
+          ) : (
+            <div className={"ws-hero "+currentSet.phase} aria-live="polite">
+              <div className="ws-line ws-label">
+                <span>{isAMRAPSet ? "Final set · AMRAP" : currentSet.phase==="warm" ? "Warm-up" : "Work set"}</span>
+                <span>Set {currentSetIndex+1} / {allSets.length}</span>
+              </div>
+              <div className={"ws-weight " + (String(currentSet.weight).length>3 ? "long" : "")}>
+                <b>{currentSet.weight}</b> {unit} <span>×</span> <b>{currentSet.repsDisplay}</b> reps
+              </div>
+              <strong>{Math.round(currentSet.pct*100)}% of {tm} {unit} training max</strong>
+            </div>
+          )}
+          <div className="ws-pad grow">
+            {isAMRAPSet && !timerActive ? <>
+              <div className="ws-line">
+                <h2>Reps completed</h2>
+                <AmrapVoiceTrigger onClick={() => setAiSheetTab("log")} />
+              </div>
+              {counter(amrapReps,setAmrapReps)}
+              <div className="ws-line"><strong>Estimated max</strong><b>{est ? est+" "+unit : "Enter reps"}</b></div>
+              <label>Set note<input value={note} onChange={e => setNote(e.target.value)} placeholder="Form cues, RPE, reminders" /></label>
+              <button className="ws-link" onClick={() => setPlateCalcTarget(lastWorkWeight)}>Plate calculator ›</button>
+            </> : <>
+              <div className="ws-line">
+                <h2>{timerActive ? "Up next" : "Load the bar"}</h2>
+                <button onClick={() => setPlateCalcTarget(currentSet.weight)} className="ws-link">Plates ›</button>
+              </div>
+              {timerActive && <h2>{currentSet.weight} {unit} × {currentSet.repsDisplay}</h2>}
+              {plan && bar && <>
+                {currentSet.weight >= bar.weight && (plates.length>0 || !plan.perSide.length) && (
+                  <div className="ws-bar" aria-hidden="true">
+                    {["left","right"].map(side => <div key={side}>
+                      {plates.map((p,i) => <span key={i} style={{
+                        height: (35+65*Math.min(1,p/(unit==="lb" ? 45 : 20)))+"%",
+                        background: p>=(unit==="lb" ? 25 : 10) ? "#932135" : "#475569",
+                      }}>{plates.length<=5 ? p : ""}</span>)}
+                    </div>)}
                   </div>
-                  <button
-                    onClick={() => setTimerActive(false)}
-                    className="px-4 py-1.5 bg-v2-surface-900 border border-v2-surface-800 hover:bg-v2-surface-800 rounded-v2-sm font-v2-heading uppercase tracking-[0.14em] text-xs text-v2-ink-300 duration-v2-quick"
-                  >
-                    Cancel Timer
-                  </button>
-                </div>
-              )}
+                )}
+                <p className="ws-summary">{currentSet.weight<bar.weight ? "Target is lighter than the selected bar."
+                  : plan.perSide.length ? plan.perSide.map(p => (p.count>1 ? p.count+" × " : "")+p.weight).join(" + ")+" "+unit+" per side"
+                  : "Bar only"}</p>
+                {!plan.isPossible && <p role="status">Current equipment totals {plan.totalUsed} {unit}.</p>}
+              </>}
+              {!timerActive && <>
+                <div className="ws-line"><h2>Rest timer</h2>{currentSet.phase==="work" && <span>Auto · 2:30</span>}</div>
+                <div className="ws-actions">{[60,120,180].map(n => <button key={n} onClick={() => startRestTimer(n)}>{formatTime(n)}</button>)}</div>
+                {next && <div className="ws-line"><strong>Up next</strong><span>{next.weight} {unit} × {next.repsDisplay}</span></div>}
+              </>}
+            </>}
+          </div>
+          <div className="ws-pad ws-bottom">
+            <div className="ws-actions">
+              {timerActive ? <button className="ws-primary" onClick={() => setTimerActive(false)}>End rest</button>
+                : isAMRAPSet ? <button className="ws-primary" disabled={saving || amrapReps<=0} onClick={() => void save()}>{saving ? "Saving…" : "Save Session"}</button>
+                : <>
+                  <button className="ws-done" onClick={() => complete()}>✓ Done</button>
+                  <button className="ws-failed" onClick={() => setFailedReps(0)}>Failed</button>
+                </>}
             </div>
-          )}
-        </div>
-
-        <div className="px-4 py-4 space-y-2 bg-v2-surface-950 flex-shrink-0 border-t border-v2-surface-800 relative">
-          {!timerActive && currentSet && (
-            <>
-              {!isAMRAPSet && (
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    onClick={() => startRestTimer(60)}
-                    className="min-h-touch py-3 bg-v2-info-950/60 hover:bg-v2-info-900 border border-v2-info-800 text-v2-info-300 rounded-v2-md font-v2-mono tabular-nums font-semibold duration-v2-quick"
-                  >
-                    1:00
-                  </button>
-                  <button
-                    onClick={() => startRestTimer(120)}
-                    className="min-h-touch py-3 bg-v2-info-950/60 hover:bg-v2-info-900 border border-v2-info-800 text-v2-info-300 rounded-v2-md font-v2-mono tabular-nums font-semibold duration-v2-quick"
-                  >
-                    2:00
-                  </button>
-                  <button
-                    onClick={() => startRestTimer(180)}
-                    className="min-h-touch py-3 bg-v2-info-950/60 hover:bg-v2-info-900 border border-v2-info-800 text-v2-info-300 rounded-v2-md font-v2-mono tabular-nums font-semibold duration-v2-quick"
-                  >
-                    3:00
-                  </button>
-                </div>
-              )}
-
-              {!isAMRAPSet ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => {
-                      if (currentSet.phase === 'warm') {
-                        setWarmStatus(currentSet.index, 'S');
-                      } else {
-                        setWorkStatus(currentSet.index, 'S');
-                      }
-                      if (!isLastSet) {
-                        setCurrentSetIndex(prev => prev + 1);
-                        const nextSet = allSets[currentSetIndex + 1];
-                        if (currentSet.phase === 'work' && nextSet?.phase === 'work') {
-                          startRestTimer(150);
-                        }
-                      }
-                    }}
-                    className="min-h-touch-lg py-5 bg-v2-success-600 hover:bg-v2-success-700 text-v2-ink-50 rounded-v2-md font-v2-heading uppercase tracking-[0.14em] font-bold text-xl shadow-v2-elev-1 duration-v2-quick"
-                  >
-                    Done
-                  </button>
-                  <button
-                    onClick={() => {
-                      const reps = prompt('How Many Reps Did You Complete?');
-                      if (reps) {
-                        if (currentSet.phase === 'warm') {
-                          setWarmStatus(currentSet.index, 'F');
-                          setWarmActual(currentSet.index, reps);
-                        } else {
-                          setWorkStatus(currentSet.index, 'F');
-                          setWorkActual(currentSet.index, reps);
-                        }
-                        if (!isLastSet) {
-                          setCurrentSetIndex(prev => prev + 1);
-                        }
-                      }
-                    }}
-                    className="min-h-touch-lg py-5 bg-v2-danger-600 hover:bg-v2-danger-700 text-v2-ink-50 rounded-v2-md font-v2-heading uppercase tracking-[0.14em] font-bold text-xl shadow-v2-elev-1 duration-v2-quick"
-                  >
-                    Failed
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => setCurrentSetIndex(prev => Math.max(0, prev - 1))}
-                  disabled={currentSetIndex === 0}
-                  className="py-1.5 bg-v2-surface-900 hover:bg-v2-surface-800 rounded-v2-sm disabled:opacity-20 font-v2-heading uppercase tracking-[0.14em] text-[11px] text-v2-ink-500 duration-v2-quick"
-                >
-                  ← Prev
-                </button>
-                <button
-                  onClick={() => setCurrentSetIndex(prev => Math.min(allSets.length - 1, prev + 1))}
-                  disabled={isLastSet}
-                  className="py-1.5 bg-v2-surface-900 hover:bg-v2-surface-800 rounded-v2-sm disabled:opacity-20 font-v2-heading uppercase tracking-[0.14em] text-[11px] text-v2-ink-500 duration-v2-quick"
-                >
-                  Next →
-                </button>
-              </div>
-
-              {isAMRAPSet && (
-                <button
-                  onClick={() => void save()}
-                  disabled={saving || amrapReps <= 0}
-                  className="min-h-touch-lg w-full py-3 bg-v2-accent-700 hover:bg-v2-accent-800 disabled:bg-v2-surface-800 disabled:opacity-50 text-v2-ink-50 rounded-v2-md font-v2-heading uppercase tracking-[0.14em] font-bold text-base shadow-v2-elev-1 duration-v2-quick"
-                >
-                  {saving ? "Saving..." : amrapReps > 0 ? "Save Session" : "Add Reps ↑"}
-                </button>
-              )}
-            </>
-          )}
-        </div>
+            {!timerActive && <div className="ws-line">
+              <button className="ws-link" disabled={currentSetIndex===0} onClick={() => setCurrentSetIndex(currentSetIndex-1)}>← Prev</button>
+              {!isAMRAPSet && <AmrapVoiceTrigger compact onClick={() => setAiSheetTab("log")} />}
+              <button className="ws-link" disabled={isLastSet} onClick={() => setCurrentSetIndex(currentSetIndex+1)}>Next →</button>
+            </div>}
+          </div>
+          {failedReps!==null && <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Reps completed">
+            <div className="ws-pad w-full max-w-sm bg-v2-surface-900">
+              <div className="ws-line"><h2>Reps completed</h2><button className="ws-link" onClick={() => setFailedReps(null)}>Cancel</button></div>
+              {counter(failedReps,setFailedReps,currentSet.reps-1)}
+              <div className="ws-actions"><button className="ws-primary" onClick={() => complete(failedReps)}>Log {failedReps} {failedReps===1?"rep":"reps"}</button></div>
+            </div>
+          </div>}
         </div>
 
         {showPrPopup && (
@@ -1284,34 +1220,30 @@ export default function SessionV2() {
             const isDone = Boolean(lastDone);
 
             const weekTheme = WEEK_THEMES[w];
-            const weekColors: Record<Week, string> = {
-              1: "from-v2-info-600 to-v2-info-700",
-              2: "from-v2-success-600 to-v2-success-700",
-              3: "from-v2-warn-600 to-v2-warn-700",
-            };
             return (
               <button
                 key={w}
+                aria-pressed={isActive}
                 onClick={() => handleWeekChange(w)}
                 className={`relative rounded-v2-md px-2 py-2 sm:py-3 text-center duration-v2-quick ${
                   isActive
-                    ? `bg-gradient-to-br ${weekColors[w]} text-v2-ink-50 shadow-v2-elev-1 scale-[1.02]`
+                    ? "bg-v2-accent-700 text-white"
                     : "bg-v2-surface-950 text-v2-ink-300 hover:bg-v2-surface-800 hover:text-v2-ink-50"
                 }`}
               >
                 <div className="flex items-center justify-center gap-1">
-                  <div className="font-v2-heading text-[10px] font-medium uppercase tracking-[0.22em] opacity-85">
+                  <div className="font-v2-heading text-xs font-semibold uppercase tracking-wide">
                     Week {w}
                   </div>
                   {isDone && !isActive && (
                     <span className="text-[10px] text-v2-success-300" title="Completed Recently">✓</span>
                   )}
                 </div>
-                <div className={`font-v2-mono tabular-nums text-lg font-bold ${isActive ? "" : "text-v2-ink-50"}`}>
+                <div className={`font-v2-mono tabular-nums text-sm sm:text-lg font-bold ${isActive ? "" : "text-v2-ink-50"}`}>
                   {w === 1 ? "65/75/85" : w === 2 ? "70/80/90" : "75/85/95"}
                 </div>
                 {isActive && (
-                  <div className="mt-1 font-v2-heading text-[10px] font-medium uppercase tracking-[0.16em] opacity-90 truncate">
+                  <div className="mt-1 font-v2-heading text-xs font-semibold uppercase tracking-wide truncate">
                     {weekTheme.name}
                   </div>
                 )}
@@ -1324,38 +1256,23 @@ export default function SessionV2() {
         </div>
       </div>
 
-      <div className={`rounded-v2-xl border border-v2-surface-800 bg-v2-surface-900 p-6 shadow-v2-elev-2 space-y-4 ${isMobileDevice ? 'hidden' : ''}`}>
-        <>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1">
-                <h1 className="font-v2-heading text-2xl font-bold uppercase tracking-[0.14em] text-v2-ink-50">Let's Train</h1>
-                <p className="text-sm font-semibold text-v2-ink-300">
-                  Cycle {cycleNumber} - Week {week} - {theme.name}
-                </p>
-                <p className="text-sm text-v2-ink-300">{theme.focus}</p>
-                <p className="text-xs text-v2-ink-500">{theme.blurb}</p>
+      {!isMobileDevice && (
+        <header className="varsity-banner flex flex-wrap justify-between items-center gap-5">
+          <div>
+            <div className="text-sm font-semibold">Cycle {cycleNumber} · Week {week} · {theme.name}</div>
+            <h1 className="varsity-heading text-4xl my-1">{liftLabel}</h1>
+            <p className="text-sm">{theme.focus} {theme.blurb}</p>
+          </div>
+          <dl className="flex gap-6">
+            {quickStats.map(stat => (
+              <div key={stat.label}>
+                <dt className="text-xs font-semibold uppercase tracking-wide">{stat.label}</dt>
+                <dd className="varsity-heading text-2xl">{stat.value}</dd>
               </div>
-              <span className="inline-flex items-center gap-2 rounded-full bg-v2-accent-950/50 border border-v2-accent-800 px-3 py-1 font-v2-heading text-[11px] font-semibold uppercase tracking-[0.22em] text-v2-accent-300">
-                {heroBadge}
-              </span>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {quickStats.map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-950 px-4 py-3"
-                >
-                  <div className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-ink-500">
-                    {stat.label}
-                  </div>
-                  <div className="mt-1 text-lg font-semibold text-v2-ink-50">
-                    {stat.value}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-      </div>
+            ))}
+          </dl>
+        </header>
+      )}
 
       <div className="grid gap-3 sm:gap-6 lg:grid-cols-3">
         <div className="space-y-3 sm:space-y-6 lg:col-span-2">
@@ -1365,74 +1282,15 @@ export default function SessionV2() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="font-v2-heading text-lg font-bold uppercase tracking-[0.1em] text-v2-ink-50">{liftLabel}</h2>
                     <span className="bg-v2-surface-800 text-v2-ink-300 px-2 py-0.5 rounded-full font-v2-mono tabular-nums text-xs font-medium">C{cycleNumber} W{week}</span>
-                    <span className="font-v2-mono tabular-nums text-xs text-v2-ink-500">TM:{tm ?? '—'}</span>
-                    <span className="font-v2-mono tabular-nums text-xs text-v2-ink-500">Best:{prevBest > 0 ? prevBest : '—'}</span>
+                    <span className="font-v2-mono tabular-nums text-xs text-v2-ink-500">TM {tm ?? '—'}</span>
+                    <span className="font-v2-mono tabular-nums text-xs text-v2-ink-500">Best {prevBest > 0 ? prevBest : '—'}</span>
                   </div>
-                  <div className="inline-flex items-center rounded-full bg-v2-surface-800 p-0.5">
-                    <button
-                      onClick={() => sessionMode !== "simple" && toggleSessionMode()}
-                      className={`p-1.5 rounded-full duration-v2-quick ${
-                        sessionMode === "simple" ? "bg-v2-accent-700 text-v2-ink-50 shadow-v2-elev-1" : "text-v2-ink-500"
-                      }`}
-                      title="Simple"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
-                        <line x1="12" y1="18" x2="12" y2="18"/>
-                      </svg>
-                    </button>
-                    <button
-                      onClick={() => sessionMode !== "full" && toggleSessionMode()}
-                      className={`p-1.5 rounded-full duration-v2-quick ${
-                        sessionMode === "full" ? "bg-v2-accent-700 text-v2-ink-50 shadow-v2-elev-1" : "text-v2-ink-500"
-                      }`}
-                      title="Full"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-                        <line x1="2" y1="20" x2="22" y2="20"/>
-                      </svg>
-                    </button>
-                  </div>
+                  {modeSwitch}
                 </div>
+              <div className="sm:hidden"><SessionHelpTrigger onClick={() => setAiSheetTab("qa")} /></div>
               <div className="hidden sm:block">
-                  <div className="space-y-1">
-                    <span className="font-v2-heading text-xs font-semibold uppercase tracking-[0.35em] text-v2-accent-300">
-                      Session Builder
-                    </span>
-                    <h3 className="font-v2-heading text-2xl font-bold uppercase tracking-[0.1em] text-v2-ink-50">Let's Train - {liftLabel}</h3>
-                  </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex items-center rounded-full bg-v2-surface-800 p-1" title="Simple = step-by-step, Full = all details">
-                      <button
-                        onClick={() => sessionMode !== "simple" && toggleSessionMode()}
-                        className={`p-2 rounded-full duration-v2-quick ${
-                          sessionMode === "simple"
-                            ? "bg-v2-accent-700 text-v2-ink-50 shadow-v2-elev-1"
-                            : "text-v2-ink-500 hover:text-v2-ink-50"
-                        }`}
-                        title="Simple Mode (Step-by-step)"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
-                          <line x1="12" y1="18" x2="12" y2="18"/>
-                    </svg>
-                  </button>
-                  <button
-                    onClick={() => sessionMode !== "full" && toggleSessionMode()}
-                    className={`p-2 rounded-full duration-v2-quick ${
-                      sessionMode === "full"
-                        ? "bg-v2-accent-700 text-v2-ink-50 shadow-v2-elev-1"
-                        : "text-v2-ink-500 hover:text-v2-ink-50"
-                    }`}
-                    title="Full Mode (All details)"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-                      <line x1="2" y1="20" x2="22" y2="20"/>
-                    </svg>
-                  </button>
-                </div>
+                    {modeSwitch}
                 {targetUid ? (
                   <span className="inline-flex items-center gap-2 rounded-full bg-v2-accent-950/50 border border-v2-accent-800 px-3 py-1 font-v2-heading text-[11px] font-semibold uppercase tracking-[0.18em] text-v2-accent-300">
                     Viewing {activeAthleteName}
@@ -1479,11 +1337,11 @@ export default function SessionV2() {
             )}
 
             <div className={`rounded-v2-md border border-v2-surface-800 bg-v2-surface-950 ${isMobileDevice ? 'p-3' : 'p-4'}`}>
-              <div className={`grid ${isMobileDevice ? 'gap-2' : 'gap-4'}`}>
-                <label className="flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
-                  <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-ink-500">Lift</span>
+              <div className="grid gap-2 md:grid-cols-[1fr_2fr_1fr]">
+                <label className="min-w-0 flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
+                  <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Lift</span>
                   <select
-                    className={`rounded-v2-md border border-v2-accent-800 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
+                    className={`w-full min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
                     value={lift}
                     onChange={(event) => {
                       setLift(event.target.value as Lift);
@@ -1497,10 +1355,10 @@ export default function SessionV2() {
                 </label>
 
                 <div className="grid grid-cols-2 gap-4">
-                  <label className="flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
-                    <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-ink-500">Cycle</span>
+                  <label className="min-w-0 flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
+                    <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Cycle</span>
                     <select
-                      className={`rounded-v2-md border border-v2-accent-800 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
+                      className={`w-full min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
                       value={cycle}
                       onChange={(event) => handleCycleChange(Number(event.target.value))}
                     >
@@ -1510,57 +1368,38 @@ export default function SessionV2() {
                     </select>
                   </label>
 
-                  <label className="flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
-                    <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-ink-500">Week</span>
+                  <label className="min-w-0 flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
+                    <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Week</span>
                     <select
-                      className={`rounded-v2-md border border-v2-accent-800 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
+                      className={`w-full min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
                       value={week}
                       onChange={(event) => handleWeekChange(Number(event.target.value) as Week)}
                     >
-                      <option value={1}>Week 1 - 65/75/85%</option>
-                      <option value={2}>Week 2 - 70/80/90%</option>
-                      <option value={3}>Week 3 - 75/85/95%</option>
+                      <option value={1}>Week 1</option>
+                      <option value={2}>Week 2</option>
+                      <option value={3}>Week 3</option>
                     </select>
                   </label>
                 </div>
 
-                <div className="flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
-                  <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-ink-500">Training Max</span>
+                <div className="min-w-0 flex flex-col gap-1 text-sm font-medium text-v2-ink-300">
+                  <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-ink-500">Training Max</span>
                   {tm && Number.isFinite(tm) ? (
-                    <div className="inline-flex items-center justify-between rounded-v2-md border border-v2-accent-800 bg-v2-surface-900 px-3 py-2 text-sm font-semibold text-v2-accent-300 shadow-v2-elev-1">
+                    <div className="inline-flex items-center justify-between rounded-v2-md border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-sm font-semibold text-v2-accent-300 shadow-v2-elev-1">
                       <span className="font-v2-mono tabular-nums">{tm} {unit}</span>
-                      <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-accent-300">ready</span>
+                      <span className="font-v2-heading text-xs uppercase tracking-[0.22em] text-v2-accent-300">ready</span>
                     </div>
                   ) : (
                     <div className="rounded-v2-md border border-dashed border-v2-surface-800 px-3 py-2 text-sm text-v2-ink-500">
-                      Set Training Max In Calculator.
+                      <button type="button" className="text-v2-accent-300 font-semibold underline" onClick={() => navigate("/calculator", { state: { lift } })}>Set in calculator</button>
                     </div>
                   )}
                 </div>
               </div>
             </div>
             {!isMobileDevice && (
-              <div className="rounded-v2-md border border-v2-accent-800 bg-gradient-to-br from-v2-accent-950/60 via-v2-surface-950 to-v2-surface-950 p-4 shadow-v2-elev-1">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="font-v2-heading text-[11px] font-semibold uppercase tracking-[0.22em] text-v2-info-300">Now Logging</div>
-                    <div className="font-v2-heading text-xl font-bold uppercase tracking-[0.08em] text-v2-ink-50">
-                      {LIFT_LABELS[lift]} - Cycle {cycleNumber} - Week {week}
-                    </div>
-                    <div className="text-sm text-v2-ink-300">{WEEK_THEMES[week].focus}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-v2-mono tabular-nums text-3xl font-bold text-v2-ink-50">
-                      {week === 1 ? "65/75/85" : week === 2 ? "70/80/90" : "75/85/95"}%
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {!isMobileDevice && (
               <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-950 px-4 py-3 text-xs text-v2-ink-300">
-                <span className="font-v2-heading font-semibold uppercase tracking-[0.18em] text-v2-ink-50">Set Status Legend:</span> S = Completed All Prescribed Reps. F = Stopped Early - Record The Reps Completed.
+                <strong>S</strong> Completed all reps · <strong>F</strong> Stopped early. Enter the reps completed.
               </div>
             )}
 
@@ -1642,7 +1481,7 @@ export default function SessionV2() {
                               onClick={() => setPlateCalcTarget(set.weight)}
                               className="font-v2-mono tabular-nums text-base font-bold text-v2-warn-300 hover:text-v2-warn-100 duration-v2-quick"
                             >
-                              {set.weight} <span className="font-v2-heading font-normal text-v2-warn-300/80 uppercase text-sm tracking-[0.14em]">{unit}</span>
+                              {set.weight} <span className="font-v2-heading font-normal text-v2-warn-300 uppercase text-sm tracking-[0.14em]">{unit}</span>
                             </button>
                             <span className="font-v2-mono tabular-nums text-sm font-medium text-v2-warn-300">× {set.repsDisplay}</span>
                           </div>
@@ -1677,7 +1516,7 @@ export default function SessionV2() {
               </div>
             </div>
 
-            <div className="rounded-v2-md border border-v2-warn-700 bg-v2-warn-950/60 p-2 shadow-v2-elev-2 space-y-1.5 sticky bottom-0 z-30 sm:hidden">
+            <div className="rounded-v2-md border border-v2-warn-700 bg-v2-warn-950/60 p-2 shadow-v2-elev-2 space-y-1.5  sm:hidden">
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5">
                     <span className="font-v2-heading text-[10px] font-semibold text-v2-warn-300 uppercase tracking-[0.18em] whitespace-nowrap">
@@ -1734,7 +1573,7 @@ export default function SessionV2() {
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="flex flex-col gap-1 text-sm font-medium text-v2-warn-300">
-                      <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-warn-300/80">Last Set AMRAP Reps</span>
+                      <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-warn-300">Last Set AMRAP Reps</span>
                       <input
                         className="rounded-v2-md border border-v2-warn-800 bg-v2-surface-900 px-3 py-2 font-v2-mono tabular-nums text-sm font-semibold text-v2-warn-300 shadow-v2-elev-1 focus:border-v2-warn-600 focus:outline-none focus:ring-2 focus:ring-v2-warn-700/40 duration-v2-quick"
                         type="number"
@@ -1744,7 +1583,7 @@ export default function SessionV2() {
                       />
                     </label>
                     <label className="flex flex-col gap-1 text-sm font-medium text-v2-warn-300">
-                      <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-warn-300/80">Session Notes</span>
+                      <span className="font-v2-heading text-[10px] uppercase tracking-[0.22em] text-v2-warn-300">Session Notes</span>
                       <input
                         className="rounded-v2-md border border-v2-warn-800 bg-v2-surface-900 px-3 py-2 text-sm text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-warn-600 focus:outline-none focus:ring-2 focus:ring-v2-warn-700/40 duration-v2-quick"
                         value={note}
@@ -1932,8 +1771,10 @@ function SetRow({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            aria-label={phase + " set " + (index + 1) + " done"}
+            aria-pressed={status === "S"}
             onClick={() => onStatusChange(status === "S" ? "" : "S")}
-            className={`inline-flex h-6 w-6 items-center justify-center rounded-full border font-semibold duration-v2-quick ${
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-full border font-semibold duration-v2-quick ${
               status === "S"
                 ? "border-v2-success-600 bg-v2-success-600 text-v2-ink-50"
                 : "border-v2-surface-800 bg-v2-surface-900 text-v2-ink-500"
@@ -1945,8 +1786,10 @@ function SetRow({
           </button>
           <button
             type="button"
+            aria-label={phase + " set " + (index + 1) + " failed"}
+            aria-pressed={status === "F"}
             onClick={() => onStatusChange(status === "F" ? "" : "F")}
-            className={`inline-flex h-6 w-6 items-center justify-center rounded-full border font-semibold duration-v2-quick ${
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-full border font-semibold duration-v2-quick ${
               status === "F"
                 ? "border-v2-danger-600 bg-v2-danger-600 text-v2-ink-50"
                 : "border-v2-surface-800 bg-v2-surface-900 text-v2-ink-500"
@@ -1961,6 +1804,7 @@ function SetRow({
           <input
             className="w-14 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 px-2 py-1 font-v2-mono tabular-nums text-sm text-v2-ink-50 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick"
             type="number"
+            aria-label={phase + " set " + (index + 1) + " reps completed"}
             min={0}
             value={outcome?.actualReps ?? ""}
             onChange={(event) => onActualChange(event.target.value)}

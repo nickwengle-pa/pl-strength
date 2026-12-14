@@ -192,15 +192,6 @@ export default function ProgressV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 pb-12 relative overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-64 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 60% at 50% 0%, rgba(122,15,24,0.15) 0%, transparent 70%)",
-        }}
-      />
-
       <div className="relative z-10 max-w-5xl mx-auto px-gutter-mobile md:px-6 py-6 space-y-5">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -256,8 +247,14 @@ export default function ProgressV2() {
 
         <SeasonSwitch season={season} view={seasonView} onChange={setSeasonView} />
 
+        {!loading && shown.length > 0 && (
+          <ChartCard label="Estimated 1RM Over Time">
+            <Est1RMChart sessions={shown} unit={unit} />
+          </ChartCard>
+        )}
+
         {/* Stats */}
-        <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
+        <div className="grid gap-y-4 grid-cols-2 sm:grid-cols-4 border-y border-v2-surface-800 py-4">
           <StatCard label="Current TM" value={currentTM || "—"} suffix={unit} accent="text-v2-accent-300" />
           <StatCard
             label={inSeasonView ? "Season Best Est. 1RM" : "Max Est. 1RM"}
@@ -312,9 +309,6 @@ export default function ProgressV2() {
           <>
             <ChartCard label="Training Max Progress">
               <TMChart sessions={shown} unit={unit} currentTM={currentTM} />
-            </ChartCard>
-            <ChartCard label="Estimated 1RM Over Time">
-              <Est1RMChart sessions={shown} unit={unit} />
             </ChartCard>
             <ChartCard label="AMRAP Reps Trend">
               <AMRAPChart sessions={shown} />
@@ -512,11 +506,11 @@ function StatCard({
   accent: string;
 }) {
   return (
-    <div className="bg-v2-surface-900 border border-v2-surface-800 rounded-v2-md px-4 py-3 shadow-v2-elev-1 text-center">
+    <div className="min-w-0 px-2 text-center">
       <div className="font-v2-body text-v2-xs text-v2-ink-500 uppercase tracking-[0.2em] font-semibold">
         {label}
       </div>
-      <div className={`font-v2-mono text-v2-3xl font-bold tabular-nums mt-1 ${accent}`}>
+      <div className={`varsity-heading text-v2-2xl tabular-nums mt-1 ${accent}`}>
         {value}
       </div>
       <div className="font-v2-body text-v2-xs text-v2-ink-600 uppercase tracking-wide">
@@ -621,10 +615,12 @@ function LineChart({
   if (points.length === 0) return null;
   const polylinePoints = points.map((p) => `${p.x},${p.y}`).join(" ");
   return (
-    <div className="relative h-64 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-950">
-      <div className="absolute inset-4">
+    <div className="relative h-44 sm:h-56">
+      <div className="absolute inset-x-8 inset-y-5">
         <svg className="h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path d="M0 10H100 M0 50H100 M0 90H100" stroke="var(--rule)" strokeDasharray="4 5" vectorEffect="non-scaling-stroke" />
           <polyline
+            vectorEffect="non-scaling-stroke"
             points={polylinePoints}
             fill="none"
             stroke="currentColor"
@@ -637,11 +633,11 @@ function LineChart({
         {points.map((point, idx) => (
           <div
             key={idx}
-            className="absolute flex items-center gap-2"
+            className="absolute flex flex-col items-center" title={point.label}
             style={{
               left: `${point.x}%`,
               top: `${point.y}%`,
-              transform: "translate(-6px, -50%)",
+              transform: "translate(-50%, -50%)",
             }}
           >
             <span
@@ -649,9 +645,11 @@ function LineChart({
                 point.pointClassName ?? "bg-v2-accent-500"
               }`}
             />
-            <span className="rounded bg-v2-surface-800/90 px-1.5 py-0.5 font-v2-mono text-[10px] font-semibold text-v2-ink-100 tabular-nums shadow-sm">
-              {point.label}
-            </span>
+            {(points.length <= 5 || idx === 0 || idx === points.length - 1) && (
+              <span className="absolute bottom-full pb-1 whitespace-nowrap text-xs font-semibold text-v2-ink-100 tabular-nums">
+                {point.label}
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -702,11 +700,11 @@ function Est1RMChart({ sessions, unit }: { sessions: SessionRecord[]; unit: Unit
     ...p,
     pointClassName: sessions[idx].pr
       ? "bg-v2-success-500 ring-2 ring-v2-success-800"
-      : "bg-v2-info-500",
+      : "bg-v2-accent-700",
   }));
   return (
     <div className="space-y-2">
-      <LineChart points={points} strokeClass="text-v2-info-500" />
+      <LineChart points={points} strokeClass="text-v2-accent-300" />
       <div className="flex justify-between font-v2-body text-v2-xs text-v2-ink-400 uppercase tracking-wide">
         <span>Min: <span className="font-v2-mono text-v2-ink-200 tabular-nums">{roundEstimate(min, unit)} {unit}</span></span>
         <span>Max: <span className="font-v2-mono text-v2-ink-100 tabular-nums">{roundEstimate(max, unit)} {unit}</span></span>

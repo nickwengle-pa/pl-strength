@@ -20,9 +20,9 @@ const LIFT_LABELS: Record<Lift, string> = {
 };
 
 const LIFT_COLORS: Record<Lift, { line: string; fill: string; pr: string }> = {
-  bench: { line: "#3b82f6", fill: "#dbeafe", pr: "#f59e0b" },
-  squat: { line: "#10b981", fill: "#d1fae5", pr: "#f59e0b" },
-  deadlift: { line: "#8b5cf6", fill: "#ede9fe", pr: "#f59e0b" },
+  bench: { line: "rgb(var(--blue-text))", fill: "rgb(var(--blue-tint))", pr: "rgb(var(--amber-text))" },
+  squat: { line: "rgb(var(--green-text))", fill: "rgb(var(--green-tint))", pr: "rgb(var(--amber-text))" },
+  deadlift: { line: "var(--varsity)", fill: "rgb(var(--red-tint))", pr: "rgb(var(--amber-text))" },
 };
 
 type Props = {
@@ -61,19 +61,19 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-gray-200 bg-white p-4 h-48 flex items-center justify-center">
-        <div className="text-sm text-gray-500">Loading {LIFT_LABELS[lift]}...</div>
+      <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4 h-48 flex items-center justify-center">
+        <div className="text-sm text-v2-ink-400">Loading {LIFT_LABELS[lift]}...</div>
       </div>
     );
   }
 
   if (data.length < 2) {
     return (
-      <div className="rounded-2xl border border-gray-200 bg-white p-4">
+      <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4">
         <div className="flex items-center justify-between mb-2">
-          <h3 className="font-bold text-gray-900">{LIFT_LABELS[lift]}</h3>
+          <h3 className="font-bold text-v2-ink-50">{LIFT_LABELS[lift]}</h3>
         </div>
-        <div className="h-32 flex items-center justify-center text-center text-sm text-gray-500">
+        <div className="h-32 flex items-center justify-center text-center text-sm text-v2-ink-400">
           {sinceMs != null
             ? "Not Enough Lifts Yet This Season. Earlier Lifts Are Under All Time."
             : "Log More Sessions To See Your Progress Chart"}
@@ -136,14 +136,14 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
   };
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4">
+    <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h3 className="font-bold text-gray-900">{LIFT_LABELS[lift]}</h3>
+        <h3 className="font-bold text-v2-ink-50">{LIFT_LABELS[lift]}</h3>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-gray-600">
-            Best: <span className="font-bold text-gray-900">{currentBest} {unit}</span>
+          <span className="text-v2-ink-300">
+            Best: <span className="font-bold text-v2-ink-50">{currentBest} {unit}</span>
           </span>
-          <span className="text-gray-600">
+          <span className="text-v2-ink-300">
             Latest: <span className="font-bold" style={{ color: colors.line }}>{latestEst} {unit}</span>
           </span>
         </div>
@@ -165,7 +165,7 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
             y1={yScale(y)}
             x2={chartWidth - paddingRight}
             y2={yScale(y)}
-            stroke="#e5e7eb"
+            stroke="var(--rule)"
             strokeDasharray="2,2"
           />
         ))}
@@ -178,7 +178,7 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
             y={yScale(y)}
             textAnchor="end"
             dominantBaseline="middle"
-            className="text-[10px] fill-gray-500"
+            className="text-[10px] fill-v2-ink-400"
           >
             {y}
           </text>
@@ -189,7 +189,7 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
           x={paddingLeft}
           y={chartHeight - 5}
           textAnchor="start"
-          className="text-[10px] fill-gray-500"
+          className="text-[10px] fill-v2-ink-400"
         >
           {formatDate(data[0].date)}
         </text>
@@ -197,7 +197,7 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
           x={chartWidth - paddingRight}
           y={chartHeight - 5}
           textAnchor="end"
-          className="text-[10px] fill-gray-500"
+          className="text-[10px] fill-v2-ink-400"
         >
           {formatDate(data[data.length - 1].date)}
         </text>
@@ -233,14 +233,14 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
                   cy={yScale(d.est1rm)}
                   r={5}
                   fill={colors.pr}
-                  stroke="#fff"
+                  stroke="var(--panel)"
                   strokeWidth={2}
                 />
                 <text
                   x={labelX}
                   y={yScale(d.est1rm) - 14}
                   textAnchor={labelAnchor}
-                  className="text-[8px] font-bold fill-amber-600"
+                  className="text-[8px] font-bold fill-v2-warn-300"
                 >
                   PR! {d.est1rm}
                 </text>
@@ -252,14 +252,14 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
                   cy={yScale(d.est1rm)}
                   r={3}
                   fill={colors.line}
-                  stroke="#fff"
+                  stroke="var(--panel)"
                   strokeWidth={1.5}
                 />
                 <text
                   x={labelX}
                   y={yScale(d.est1rm) - 8}
                   textAnchor={labelAnchor}
-                  className="text-[8px] fill-gray-600"
+                  className="text-[8px] fill-v2-ink-200"
                 >
                   {d.est1rm}
                 </text>
@@ -271,9 +271,9 @@ export default function LiftProgressChart({ lift, unit, sinceMs = null }: Props)
       
       {/* PR Legend */}
       {data.some((d) => d.pr) && (
-        <div className="mt-2 flex items-center gap-2 text-xs text-gray-500">
+        <div className="mt-2 flex items-center gap-2 text-xs text-v2-ink-400">
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-amber-500"></span>
+            <span className="w-3 h-3 rounded-full bg-v2-warn-300"></span>
             Personal Record
           </span>
         </div>
@@ -298,8 +298,8 @@ export function AllLiftsProgressCharts({ unit, team }: AllLiftsProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-gray-900">📈 Lift Progress</h2>
-        <span className="text-sm text-gray-500">Est. 1RM Over Time</span>
+        <h2 className="font-v2-heading text-2xl text-v2-ink-50">Lift Progress</h2>
+        <span className="text-sm text-v2-ink-400">Est. 1RM Over Time</span>
       </div>
       <SeasonSwitch season={season} view={view} onChange={setView} />
       <div className="grid gap-4 md:grid-cols-2">

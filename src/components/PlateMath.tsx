@@ -186,7 +186,7 @@ export function PlateVisual({ unit, barWeight, plates, targetWeight }: PlateVisu
                       boxShadow: "inset 0 2px 4px rgba(0,0,0,0.8)"
                     }} />
                   </div>
-                  <span className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 rounded bg-slate-800/60 px-1.5 py-0.5 text-[11px] font-bold text-gray-100">
+                  <span className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-bold text-gray-100">
                     {formatNumber(plate.weight)}
                   </span>
                 </div>

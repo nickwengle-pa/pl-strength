@@ -102,7 +102,10 @@ import {
 } from "../features/attendance/attendanceUtils";
 
 const TOGGLE_AUTOSAVE_DELAY_MS = 350;
-const MOBILE_VIEW_STORAGE_KEY = "pl-attendance-mobile-view";
+// Keep saved phone preferences separate from the default desktop table.
+const attendanceViewKey = () => isMobileDevice() || (typeof window !== "undefined" && window.innerWidth < 768)
+  ? "pl-attendance-mobile-view"
+  : "pl-attendance-desktop-view";
 
 export default function AttendanceV2() {
   const { loading: authLoading, isCoach } = useActiveAthlete();
@@ -123,7 +126,7 @@ export default function AttendanceV2() {
   const [teamErrors, setTeamErrors] = useState<TeamMap<string | null>>(() =>
     buildTeamMap(() => null)
   );
-  const [selectedTeam, setSelectedTeam] = useState<Team>(DEFAULT_TEAM);
+  const [selectedTeam, setSelectedTeam] = useState<Team>(() => getStoredTeamSelection() || DEFAULT_TEAM);
   const [flash, setFlash] = useState<string | null>(null);
   const [formDraft, setFormDraft] = useState<{
     firstName: string;
@@ -142,7 +145,7 @@ export default function AttendanceV2() {
     weight: "",
     level: DEFAULT_TEAM,
   });
-  const [coachTeam, setCoachTeam] = useState<Team | null>(null);
+  const [coachTeam, setCoachTeam] = useState<Team | null>(() => getStoredTeamSelection() || null);
   const [lastWorkoutDates, setLastWorkoutDates] = useState<Record<string, number>>({});
   const [sortField, setSortField] = useState<'firstName' | 'lastName' | 'number' | 'grade' | 'lastWorkout'>('lastName');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
@@ -153,20 +156,18 @@ export default function AttendanceV2() {
   const [reportSettings, setReportSettings] = useState<ReportSettings>(() =>
     defaultReportSettings(DEFAULT_TEAM)
   );
-  const [showDesktopTableOnMobile, setShowDesktopTableOnMobile] = useState<boolean>(() => {
+  const [viewKey] = useState(attendanceViewKey);
+  const [showTeamTable, setShowTeamTable] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     try {
-      return window.localStorage.getItem(MOBILE_VIEW_STORAGE_KEY) === "desktop-table";
+      const preferred = window.localStorage.getItem(viewKey);
+      return preferred ? preferred === "desktop-table" : viewKey === "pl-attendance-desktop-view";
     } catch {
       return false;
     }
   });
-  const [isAddAthleteCollapsed, setIsAddAthleteCollapsed] = useState<boolean>(() =>
-    isMobileDevice()
-  );
-  const [isReportSectionCollapsed, setIsReportSectionCollapsed] = useState<boolean>(() =>
-    isMobileDevice()
-  );
+  const [isAddAthleteCollapsed, setIsAddAthleteCollapsed] = useState(true);
+  const [isReportSectionCollapsed, setIsReportSectionCollapsed] = useState(true);
   const [showInlineAddDate, setShowInlineAddDate] = useState(false);
   const [expandedLiftDates, setExpandedLiftDates] = useState<Set<string>>(new Set());
   const [tableRangePreset, setTableRangePreset] = useState<TableRangePreset>("this_week");
@@ -355,26 +356,26 @@ export default function AttendanceV2() {
     if (typeof window === "undefined") return;
     try {
       window.localStorage.setItem(
-        MOBILE_VIEW_STORAGE_KEY,
-        showDesktopTableOnMobile ? "desktop-table" : "mobile-athlete"
+        viewKey,
+        showTeamTable ? "desktop-table" : "mobile-athlete"
       );
     } catch {}
-  }, [showDesktopTableOnMobile]);
+  }, [showTeamTable, viewKey]);
 
   const selectedSheet = normalizeRuntimeSheet(sheets[selectedTeam], selectedTeam);
   const selectedError = teamErrors[selectedTeam];
   const selectedDirty = dirty[selectedTeam];
   const selectedSaving = saving[selectedTeam];
-  const isMobileCoachBrowser = isMobileDevice();
-  const useCompactMobileAthleteLayout = isMobileCoachBrowser && !showDesktopTableOnMobile;
+  const isMobileCoachBrowser = viewKey === "pl-attendance-mobile-view";
+  const showRollCall = !showTeamTable;
   const reportSourceDates = useMemo(
     () => [...selectedSheet.dates].sort((a, b) => a.localeCompare(b)),
     [selectedSheet.dates]
   );
-  const mobileAthleteDate =
+  const rollCallDate =
     reviewDate || reportSourceDates[reportSourceDates.length - 1] || "";
-  const mobileAthleteDateLocked = Boolean(
-    mobileAthleteDate && selectedSheet.lockedDates?.[mobileAthleteDate]
+  const rollCallDateLocked = Boolean(
+    rollCallDate && selectedSheet.lockedDates?.[rollCallDate]
   );
   const reviewDateLocked = Boolean(selectedSheet.lockedDates?.[reviewDate]);
   const reviewDateSessions = reviewDate
@@ -383,8 +384,7 @@ export default function AttendanceV2() {
   const reviewDateSessionLocks = reviewDate
     ? selectedSheet.sessionLocks?.[reviewDate] ?? {}
     : {};
-  const showMobileQuickActionBar =
-    isMobileCoachBrowser && (selectedDirty || Boolean(reviewDate));
+  const showMobileQuickActionBar = isMobileCoachBrowser && selectedDirty;
   const canJumpToReview = reportSourceDates.length > 0;
   const pendingReviewCheckins = useMemo(
     () => reviewCheckins.filter((row) => row.status === "pending"),
@@ -2504,7 +2504,7 @@ export default function AttendanceV2() {
   return (
     <div
       className={[
-        "min-h-screen bg-v2-surface-950 text-v2-ink-50 font-v2-body container py-6 space-y-6",
+        "min-h-screen bg-v2-surface-950 text-v2-ink-50 font-v2-body container py-4 space-y-3",
         showMobileQuickActionBar ? "pb-24" : "",
       ].join(" ")}
     >
@@ -2517,19 +2517,10 @@ export default function AttendanceV2() {
         onCancel={() => setRemoveAthleteConfirm(null)}
         variant="danger"
       />
-      <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1 space-y-2 p-3 sm:space-y-3 sm:p-6">
+      <div className="border-b-2 border-v2-ink-50 pb-2">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 justify-between">
           <div>
-            <div className="flex items-center gap-3 mb-1">
-              <div className="h-px w-5 bg-v2-info-600" />
-              <span className="text-v2-xs uppercase tracking-[0.22em] text-v2-info-300 font-semibold">
-                Coach Tool
-              </span>
-            </div>
-            <h1 className="text-xl font-v2-heading uppercase tracking-tight text-v2-ink-50 sm:text-2xl">Attendance</h1>
-            <p className="hidden text-v2-sm text-v2-ink-300 sm:block">
-              Track Lift Day Attendance Separately For Each Football Team.
-            </p>
+            <h1 className="font-v2-heading">Attendance</h1>
             <p className="mt-1 text-v2-xs text-v2-ink-400">
               {seasons.teams[selectedTeam]
                 ? `${seasons.teams[selectedTeam]!.label} Season · `
@@ -2541,16 +2532,17 @@ export default function AttendanceV2() {
               </Link>
             </p>
           </div>
-          <div className="flex w-full gap-0.5 overflow-x-auto pb-0.5 sm:w-auto sm:gap-2 sm:overflow-visible sm:pb-0">
+          <div className="flex w-full gap-1 sm:w-auto">
             {visibleTeams.map((team) => (
               <button
                 key={team}
                 type="button"
-                onClick={() => setSelectedTeam(team)}
+                aria-pressed={selectedTeam === team}
+                onClick={() => { if (selectedTeam !== team) { setSelectedTeam(team); setReviewDate(""); } }}
                 className={[
-                  "whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold leading-tight transition sm:rounded-v2-md sm:px-4 sm:py-2 sm:text-sm sm:font-medium",
+                  "flex-1 min-h-touch rounded-v2-sm px-2 py-2 text-sm font-semibold leading-tight sm:px-4 sm:whitespace-nowrap",
                   selectedTeam === team
-                    ? "bg-v2-accent-700 text-v2-ink-50 shadow-v2-elev-1 hover:bg-v2-accent-800"
+                    ? "bg-v2-accent-700 text-white shadow-v2-elev-1 hover:bg-v2-accent-800"
                     : "border border-v2-surface-800 bg-v2-surface-900 text-v2-ink-200 hover:border-v2-accent-700 hover:bg-v2-accent-900/40 hover:text-v2-accent-300",
                 ].join(" ")}
               >
@@ -2580,29 +2572,17 @@ export default function AttendanceV2() {
       <div className="rounded-v2-lg border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
         <button
           type="button"
-          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+          className="flex w-full min-h-touch items-center justify-between gap-2 px-3 py-2 text-left"
           onClick={() => setIsAddAthleteCollapsed((prev) => !prev)}
           aria-expanded={!isAddAthleteCollapsed}
         >
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-v2-accent-700 text-xs font-bold text-v2-ink-50">
-              +
-            </span>
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-v2-ink-100">
-                Quick Add Athlete
-              </h3>
-              <p className="text-[11px] text-v2-ink-400">
-                Name Is Required. Everything Else Is Optional.
-              </p>
-            </div>
-          </div>
-          <span className="rounded-full bg-v2-surface-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-v2-ink-200">
-            {isAddAthleteCollapsed ? "Show" : "Hide"}
-          </span>
+          <span className="font-v2-heading font-semibold text-base uppercase tracking-wide">Manage roster</span>
+          <span className="text-v2-sm text-v2-ink-400">{isAddAthleteCollapsed ? "Add / remove" : "Close"}</span>
         </button>
 
         {!isAddAthleteCollapsed && (
+          <>
+            <p className="px-3 text-sm text-v2-ink-400">Add an athlete by name. Other fields are optional.</p>
           <form
             className="border-t border-v2-surface-800 p-3 space-y-3"
             onSubmit={handleAddAthlete}
@@ -2705,18 +2685,12 @@ export default function AttendanceV2() {
               </div>
             </details>
           </form>
-        )}
-      </div>
-
       <div className="rounded-v2-lg border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-v2-surface-800 px-3 py-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-v2-ink-100">
               Current Roster
             </h3>
-            <p className="text-[11px] text-v2-ink-400">
-              Remove Athletes Here Without Cluttering Daily Attendance Checks.
-            </p>
           </div>
           <span className="rounded-full bg-v2-surface-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-v2-ink-200">
             {visibleAthletes.length} Athlete{visibleAthletes.length !== 1 ? "s" : ""}
@@ -2760,35 +2734,32 @@ export default function AttendanceV2() {
           </div>
         )}
       </div>
+          </>
+        )}
+      </div>
 
-      <div className="bg-v2-surface-900 border border-v2-surface-800 rounded-v2-md p-4 space-y-4">
+      <div className="bg-v2-surface-900 border border-v2-surface-800 rounded-v2-md p-3 space-y-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-v2-ink-100">
-            {formatTeamLabel(selectedTeam)} Attendance Sheet
-          </h2>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {isMobileCoachBrowser && (
+          <h2 className="font-v2-heading text-xl text-v2-accent-300">{showTeamTable ? "Attendance sheet" : "Roll call"}</h2>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
               <button
                 type="button"
-                className="rounded-v2-md border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-800"
-                onClick={() => setShowDesktopTableOnMobile((prev) => !prev)}
+                className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-800"
+                onClick={() => setShowTeamTable((prev) => !prev)}
               >
-                {showDesktopTableOnMobile ? "Mobile Athlete View" : "Desktop Table View"}
+                {showTeamTable ? "Roll call" : "Table view"}
               </button>
-            )}
-            {isMobileCoachBrowser && (
               <button
                 type="button"
-                className="rounded-v2-md border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-800 disabled:opacity-60"
+                className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:border-v2-surface-700 hover:bg-v2-surface-800 disabled:opacity-60"
                 onClick={handleJumpToReview}
                 disabled={!canJumpToReview}
               >
-                Review & Lock
+                Review & Lock {pendingReviewCheckins.length > 0 && <span>({pendingReviewCheckins.length})</span>}
               </button>
-            )}
             <button
               type="button"
-              className="rounded-v2-md bg-v2-accent-700 px-4 py-2 text-sm font-semibold text-v2-ink-50 transition hover:bg-v2-accent-800 disabled:opacity-60"
+              className="min-h-touch rounded-v2-sm bg-v2-accent-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-v2-accent-800 disabled:opacity-60"
               onClick={() => handleOpenInlineAddDate(selectedTeam)}
               disabled={selectedSaving || showInlineAddDate}
             >
@@ -2797,9 +2768,9 @@ export default function AttendanceV2() {
             <button
               type="button"
               className={[
-                "rounded-v2-md px-4 py-2 text-sm font-semibold uppercase tracking-wide transition",
+                "min-h-touch rounded-v2-sm px-4 py-2 text-sm font-semibold uppercase tracking-wide transition",
                 selectedDirty
-                  ? "bg-rose-600 text-v2-ink-50 shadow-lg shadow-rose-900/50 ring-2 ring-v2-danger-700 hover:bg-rose-700"
+                  ? "bg-v2-accent-700 text-white hover:bg-v2-accent-800"
                   : "bg-v2-surface-800 text-v2-ink-400",
               ].join(" ")}
               onClick={() => handleSave(selectedTeam)}
@@ -2810,22 +2781,6 @@ export default function AttendanceV2() {
           </div>
         </div>
 
-        {/* Unsaved changes reminder */}
-        {selectedDirty && !selectedSaving && (
-          <div className="rounded-v2-md border border-v2-danger-700 bg-v2-danger-900/40 px-4 py-3 flex items-center justify-between gap-3">
-            <p className="text-sm font-semibold text-v2-danger-300">
-              Unsaved Changes. Save Attendance Before You Leave This Page.
-            </p>
-            <button
-              type="button"
-              className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-v2-ink-50 transition hover:bg-rose-700"
-              onClick={() => handleSave(selectedTeam)}
-            >
-              Save Attendance Now
-            </button>
-          </div>
-        )}
-
         {selectedDirty && !selectedSaving && !isMobileCoachBrowser && (
           <div className="fixed inset-x-3 bottom-3 z-40">
             <div className="rounded-v2-lg border border-v2-danger-700 bg-v2-surface-900 shadow-v2-elev-3 backdrop-blur">
@@ -2835,7 +2790,7 @@ export default function AttendanceV2() {
                 </p>
                 <button
                   type="button"
-                  className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-v2-ink-50 transition hover:bg-rose-700"
+                  className="rounded-lg bg-v2-accent-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-v2-accent-800"
                   onClick={() => handleSave(selectedTeam)}
                 >
                   Save Now
@@ -2846,12 +2801,12 @@ export default function AttendanceV2() {
         )}
 
         {showMobileQuickActionBar && (
-          <div className="fixed inset-x-3 bottom-3 z-40 sm:hidden">
-            <div className="rounded-v2-lg border border-v2-surface-700 bg-v2-surface-900 shadow-v2-elev-3 backdrop-blur">
+          <div className="fixed inset-x-3 bottom-3 z-40 ">
+            <div className="rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 shadow-v2-elev-3 backdrop-blur">
               <div className="flex items-center gap-2 px-3 py-3">
                 <button
                   type="button"
-                  className="rounded-lg border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:bg-v2-surface-800 disabled:opacity-60"
+                  className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-v2-ink-200 transition hover:bg-v2-surface-800 disabled:opacity-60"
                   onClick={handleJumpToReview}
                   disabled={!canJumpToReview}
                 >
@@ -2859,7 +2814,7 @@ export default function AttendanceV2() {
                 </button>
                 <button
                   type="button"
-                  className="flex-1 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-v2-ink-50 transition hover:bg-rose-700 disabled:opacity-60"
+                  className="flex-1 min-h-touch rounded-v2-sm bg-v2-accent-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-v2-accent-800 disabled:opacity-60"
                   onClick={() => handleSave(selectedTeam)}
                   disabled={!selectedDirty || selectedSaving}
                 >
@@ -2874,30 +2829,6 @@ export default function AttendanceV2() {
             </div>
           </div>
         )}
-
-        {/* Lift Day Cards */}
-        <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-v2-ink-200">
-              Lift Days
-            </h3>
-            <div className="flex flex-wrap items-center gap-1">
-              {TABLE_RANGE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setLiftDayRangePreset(opt.value)}
-                  className={
-                    liftDayRangePreset === opt.value
-                      ? "rounded-lg bg-v2-accent-700 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-v2-accent-800"
-                      : "rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-300 transition hover:bg-v2-surface-800"
-                  }
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
 
           {/* Inline Add Lift Day Form */}
           {showInlineAddDate && (
@@ -2982,6 +2913,30 @@ export default function AttendanceV2() {
             </div>
           )}
 
+        <details className="border-y border-v2-surface-800">
+          <summary className="cursor-pointer py-3 font-semibold text-v2-sm text-v2-ink-300">Manage lift days and sessions</summary>
+        <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-v2-ink-200">
+              Lift Days
+            </h3>
+            <div className="flex flex-wrap items-center gap-1">
+              {TABLE_RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setLiftDayRangePreset(opt.value)}
+                  className={
+                    liftDayRangePreset === opt.value
+                      ? "rounded-lg bg-v2-accent-700 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-v2-accent-800"
+                      : "rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-300 transition hover:bg-v2-surface-800"
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           {/* Existing date cards */}
           {reportSourceDates.length === 0 && !showInlineAddDate ? (
             <p className="text-xs text-v2-ink-400 py-1">
@@ -3157,10 +3112,12 @@ export default function AttendanceV2() {
             </div>
           )}
         </div>
+        </details>
 
         {/* Potential Duplicates Panel */}
         {potentialDuplicatePairs.length > 0 && (
-          <div className="rounded-v2-md border border-v2-warn-600 bg-v2-warn-900/30 px-3 py-3 space-y-3">
+          <details className="border-y border-v2-warn-600 py-2">
+            <summary className="cursor-pointer text-sm font-semibold text-v2-warn-300">Potential duplicates ({potentialDuplicatePairs.length})</summary>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-v2-warn-300">
@@ -3233,7 +3190,7 @@ export default function AttendanceV2() {
                 );
               })}
             </div>
-          </div>
+          </details>
         )}
 
         {/* Merge Preview Modal */}
@@ -3327,7 +3284,7 @@ export default function AttendanceV2() {
                   </button>
                   <button
                     type="button"
-                    className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-v2-ink-50 transition hover:bg-amber-700 disabled:opacity-60"
+                    className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
                     disabled={selectedSaving}
                     onClick={() =>
                       handleConfirmMergeAthletes(mergePreviewIds.primaryId, mergePreviewIds.candidateId)
@@ -3341,17 +3298,18 @@ export default function AttendanceV2() {
           );
         })()}
 
-        {useCompactMobileAthleteLayout ? (
-          <div className="space-y-3 rounded-v2-lg border border-v2-surface-800 bg-v2-surface-900 p-3">
+        {showRollCall ? (
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-v2-ink-200">
-                Athlete Attendance
-              </h3>
-              <label className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-v2-ink-300">
-                Date
-                <select
-                  className="field-v2 min-w-40 text-xs"
-                  value={mobileAthleteDate}
+              <strong className="text-v2-base tabular-nums">
+                {rollCallDate && <span className="text-v2-accent-300">{visibleAthletes.filter(a => selectedSheet.records[a.id]?.[rollCallDate]).length} / </span>}
+                {visibleAthletes.length} {rollCallDate ? "present" : "athletes"}
+                {rollCallDateLocked && <span className="ml-2 text-v2-xs text-v2-danger-300">Locked</span>}
+              </strong>
+              <label className="flex flex-wrap items-center gap-2 text-v2-sm font-semibold text-v2-ink-300">
+                Lift day
+                <select className="field-v2 min-h-touch min-w-40 text-sm"
+                  value={rollCallDate}
                   onChange={(event) => setReviewDate(event.target.value)}
                   disabled={reportSourceDates.length === 0}
                 >
@@ -3370,19 +3328,19 @@ export default function AttendanceV2() {
 
             {visibleAthletes.length === 0 ? (
               <div className="rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-400">
-                No Athletes Added Yet. Use The Form Above To Add Someone.
+                No athletes yet. Open Manage roster to add someone.
               </div>
-            ) : !mobileAthleteDate ? (
+            ) : !rollCallDate ? (
               <div className="rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-3 py-3 text-sm text-v2-ink-400">
-                Add Or Select An Attendance Date To Mark Athletes.
+                Open Manage lift days and sessions to add a lift day.
               </div>
             ) : (
-              <div className="space-y-1.5">
+              <div className="divide-y divide-v2-surface-800 border-t border-v2-surface-800">
                 {(() => {
                   const sessionsForMobileDate =
-                    selectedSheet.sessionsByDate?.[mobileAthleteDate] ?? [];
+                    selectedSheet.sessionsByDate?.[rollCallDate] ?? [];
                   const sessionLocksForMobileDate =
-                    selectedSheet.sessionLocks?.[mobileAthleteDate] ?? {};
+                    selectedSheet.sessionLocks?.[rollCallDate] ?? {};
                   return visibleAthletes.map((athlete) => {
                     const athleteName = [athlete.firstName, athlete.lastName]
                       .filter(Boolean)
@@ -3391,24 +3349,24 @@ export default function AttendanceV2() {
                     const assignedSessionKey = resolveAthleteSessionKeyForDate(
                       selectedSheet,
                       athlete.id,
-                      mobileAthleteDate
+                      rollCallDate
                     );
                     const assignedSessionLocked =
                       assignedSessionKey
                         ? sessionLocksForMobileDate[assignedSessionKey] === true
                         : false;
                     const disableAll =
-                      selectedSaving || mobileAthleteDateLocked || assignedSessionLocked;
+                      selectedSaving || rollCallDateLocked || assignedSessionLocked;
                     return (
                       <div
                         key={`mobile-athlete-${athlete.id}`}
-                        className={`rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-2 ${
-                          mobileAthleteDateLocked ? "grayscale opacity-60" : ""
+                        className={`flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-2 ${
+                          rollCallDateLocked ? "grayscale opacity-60" : ""
                         }`}
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="min-w-[8rem] flex-1">
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-semibold text-v2-ink-100">
+                            <div className="break-words text-base font-semibold text-v2-ink-100">
                               {athleteName || "Unknown Athlete"}
                             </div>
                             <div className="truncate text-[11px] text-v2-ink-400">
@@ -3416,18 +3374,19 @@ export default function AttendanceV2() {
                             </div>
                           </div>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {sessionsForMobileDate.map((session, sessionIndex) => {
-                            const tone = getSessionColorStyle(sessionIndex);
+                        <div className="flex flex-wrap gap-1">
+                          {sessionsForMobileDate.map((session) => {
                             const selected = assignedSessionKey === session.key;
                             const sessionLocked = sessionLocksForMobileDate[session.key] === true;
                             return (
                               <button
-                                key={`${mobileAthleteDate}-${athlete.id}-${session.key}`}
+                                key={`${rollCallDate}-${athlete.id}-${session.key}`}
                                 type="button"
+                              aria-pressed={selected}
+                              aria-label={athleteName + ", " + session.label}
                                 className={[
-                                  "rounded-md border px-2 py-1 text-[10px] font-semibold transition",
-                                  selected ? tone.active : tone.idle,
+                              "min-h-touch min-w-12 rounded-v2-sm border px-3 py-2 text-sm font-semibold transition",
+                              selected ? "bg-v2-accent-700 border-v2-accent-700 text-white" : "border-v2-surface-700 bg-v2-surface-900 text-v2-ink-300",
                                   sessionLocked ? "opacity-65" : "",
                                   disableAll || sessionLocked
                                     ? "cursor-not-allowed"
@@ -3437,14 +3396,14 @@ export default function AttendanceV2() {
                                   handleSessionToggle(
                                     selectedTeam,
                                     athlete.id,
-                                    mobileAthleteDate,
+                                    rollCallDate,
                                     session.key
                                   )
                                 }
                                 disabled={disableAll || sessionLocked}
                                 title={`${session.label}${sessionLocked ? " (Locked)" : ""}`}
                               >
-                                {session.label}
+                                {selected && "✓ "}{session.label}
                               </button>
                             );
                           })}
@@ -3470,7 +3429,7 @@ export default function AttendanceV2() {
                 onClick={() => setTableRangePreset(opt.value)}
                 className={
                   tableRangePreset === opt.value
-                    ? "rounded-lg bg-v2-accent-700 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-v2-accent-800"
+                    ? "rounded-lg bg-v2-accent-700 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-v2-accent-800"
                     : "rounded-lg border border-v2-surface-800 bg-v2-surface-900 px-2.5 py-1 text-[11px] font-semibold text-v2-ink-300 transition hover:bg-v2-surface-800"
                 }
               >
@@ -3483,10 +3442,15 @@ export default function AttendanceV2() {
               </span>
             )}
           </div>
-          <div className="overflow-x-auto">
-          <table className="w-max table-auto divide-y divide-v2-surface-800 text-sm">
-            <thead>
+          <div className="max-h-[65vh] overflow-auto">
+          <table className="w-max min-w-full table-auto divide-y divide-v2-surface-800 text-sm">
+            <thead className="sticky top-0 z-20">
               <tr className="bg-v2-surface-800">
+                  <th className="sticky left-0 z-10 whitespace-nowrap bg-v2-surface-800 px-3 py-2 text-left">
+                    <button type="button" onClick={() => handleSort("firstName")}>First {sortField === "firstName" && (sortDirection === "asc" ? "↑" : "↓")}</button>
+                    {" / "}
+                    <button type="button" onClick={() => handleSort("lastName")}>Last {sortField === "lastName" && (sortDirection === "asc" ? "↑" : "↓")}</button>
+                  </th>
                 <th
                   className="px-3 py-2 whitespace-nowrap text-left text-xs font-semibold text-v2-ink-300 cursor-pointer hover:bg-v2-surface-700 select-none"
                   onClick={() => handleSort('number')}
@@ -3494,28 +3458,6 @@ export default function AttendanceV2() {
                   <div className="flex items-center gap-1">
                     Jersey #
                     {sortField === 'number' && (
-                      <span className="text-xs">{sortDirection === 'asc' ? '↑' : '↓'}</span>
-                    )}
-                  </div>
-                </th>
-                <th
-                  className="px-3 py-2 whitespace-nowrap text-left font-medium text-v2-ink-200 cursor-pointer hover:bg-v2-surface-700 select-none"
-                  onClick={() => handleSort('firstName')}
-                >
-                  <div className="flex items-center gap-1">
-                    First Name
-                    {sortField === 'firstName' && (
-                      <span className="text-xs">{sortDirection === 'asc' ? '↑' : '↓'}</span>
-                    )}
-                  </div>
-                </th>
-                <th
-                  className="px-3 py-2 whitespace-nowrap text-left font-medium text-v2-ink-200 cursor-pointer hover:bg-v2-surface-700 select-none"
-                  onClick={() => handleSort('lastName')}
-                >
-                  <div className="flex items-center gap-1">
-                    Last Name
-                    {sortField === 'lastName' && (
                       <span className="text-xs">{sortDirection === 'asc' ? '↑' : '↓'}</span>
                     )}
                   </div>
@@ -3632,23 +3574,20 @@ export default function AttendanceV2() {
               {visibleAthletes.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={selectedSheet.dates.length + 5}
+                    colSpan={tableVisibleDates.length + 4}
                     className="px-3 py-5 text-center text-sm text-v2-ink-400"
                   >
-                    No Athletes Added Yet. Use The Form Above To Add Someone.
+                      No athletes yet. Open Manage roster to add someone.
                   </td>
                 </tr>
               ) : (
                 visibleAthletes.map((athlete) => (
                   <tr key={athlete.id} className="hover:bg-v2-surface-800">
+                      <td className="sticky left-0 z-10 max-w-[10rem] break-words bg-v2-surface-900 px-3 py-2 font-semibold">
+                        {athlete.firstName} {athlete.lastName}
+                      </td>
                     <td className="px-3 py-2 text-xs text-v2-ink-300">
                       {athlete.number || "-"}
-                    </td>
-                    <td className="px-3 py-2 text-sm font-medium text-v2-ink-100">
-                      {athlete.firstName || "-"}
-                    </td>
-                    <td className="px-3 py-2 text-sm font-medium text-v2-ink-100">
-                      {athlete.lastName || "-"}
                     </td>
                     <td className="px-3 py-2 text-xs text-v2-ink-300">
                       {athlete.grade || "-"}
@@ -3693,8 +3632,10 @@ export default function AttendanceV2() {
                                   <button
                                     key={`${date}-${athlete.id}-${session.key}`}
                                     type="button"
+                                    aria-pressed={selected}
+                                    aria-label={[athlete.firstName, athlete.lastName, date, session.label].join(" ")}
                                     className={[
-                                      "h-6 min-w-8 rounded-md border px-1 text-[10px] font-bold shadow-sm transition",
+                                      "min-h-touch min-w-10 rounded-md border px-1 text-xs font-bold shadow-sm transition",
                                       selected ? tone.active : tone.idle,
                                       sessionLocked ? "opacity-65" : "",
                                       disableAll || sessionLocked
@@ -3876,7 +3817,7 @@ export default function AttendanceV2() {
                         </button>
                         <button
                           type="button"
-                          className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-v2-ink-50 transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
                           onClick={() => handleReviewCheckin(checkin, "rejected")}
                           disabled={disabledAction}
                         >
@@ -4067,14 +4008,14 @@ export default function AttendanceV2() {
                   </button>
                   <button
                     type="button"
-                    className="rounded-v2-md bg-v2-accent-700 px-3 py-2 text-xs font-semibold text-v2-ink-50 shadow-v2-elev-1 transition hover:bg-v2-accent-800"
+                    className="rounded-v2-md bg-v2-accent-700 px-3 py-2 text-xs font-semibold text-white shadow-v2-elev-1 transition hover:bg-v2-accent-800"
                     onClick={() => handleExportSocialPng("hype")}
                   >
                     Export Hype PNG
                   </button>
                   <button
                     type="button"
-                    className="rounded-v2-md bg-rose-600 px-3 py-2 text-xs font-semibold text-v2-ink-50 shadow-v2-elev-1 transition hover:bg-rose-700"
+                    className="rounded-v2-md bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-v2-elev-1 transition hover:bg-rose-700"
                     onClick={() => handleExportSocialPng("alert")}
                   >
                     Export Alert PNG

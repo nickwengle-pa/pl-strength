@@ -92,7 +92,7 @@ export default function ProfileV2() {
 
   // Shared dark field styling
   const fieldCls =
-    "bg-v2-surface-900 border border-v2-surface-700 text-v2-ink-50 font-v2-body rounded-v2-sm px-3 py-2 text-v2-base focus:border-v2-accent-500 focus:outline-none transition-colors duration-v2-quick placeholder:text-v2-ink-600";
+    "w-full min-w-0 min-h-touch bg-v2-surface-900 border border-v2-surface-700 text-v2-ink-50 font-v2-body rounded-v2-sm px-3 py-2 text-v2-base focus:border-v2-accent-500 focus:outline-none transition-colors duration-v2-quick placeholder:text-v2-ink-600";
   const labelCls =
     "font-v2-body text-v2-xs font-semibold text-v2-ink-400 uppercase tracking-[0.18em]";
   const sectionCardCls =
@@ -100,16 +100,6 @@ export default function ProfileV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 pb-12 relative overflow-hidden">
-      {/* Atmospheric crimson wash */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-64 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 60% at 50% 0%, rgba(122,15,24,0.15) 0%, transparent 70%)",
-        }}
-      />
-
       {showOnboarding && (
         <OnboardingWizard onComplete={handleOnboardingComplete} unit={p.unit} />
       )}
@@ -136,24 +126,19 @@ export default function ProfileV2() {
           </div>
         </div>
 
+        <div className="varsity-banner">
+          <div className="varsity-heading text-3xl break-words">
+            {[p.firstName, p.lastName].filter(Boolean).join(" ") || "My profile"}
+          </div>
+          <div className="mt-2 font-semibold">
+            {TEAM_DEFINITIONS.find(team => team.id === p.team)?.label ?? "Purchase Line Dragons"}
+            {p.graduationYear ? ` · Class of ${p.graduationYear}` : ""}
+          </div>
+        </div>
+
         {/* Identity card */}
         <div className={`${sectionCardCls} p-4 space-y-4`}>
-          <div className="grid gap-2 sm:grid-cols-2 text-v2-xs font-v2-body">
-            <div className="text-v2-ink-500 uppercase tracking-[0.18em]">
-              <span className="font-semibold">UID</span>
-              <div className="mt-1 font-v2-mono text-v2-ink-300 normal-case tracking-normal break-all">
-                {uid}
-              </div>
-            </div>
-            <div className="text-v2-ink-500 uppercase tracking-[0.18em]">
-              <span className="font-semibold">Created</span>
-              <div className="mt-1 font-v2-body text-v2-ink-200 normal-case tracking-normal">
-                {createdOn}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1.5">
               <span className={labelCls}>First Name</span>
               <input
@@ -364,6 +349,24 @@ export default function ProfileV2() {
             </label>
           </div>
         </div>
+
+        <details className={`${sectionCardCls} p-4`}>
+          <summary className="cursor-pointer font-semibold">Account details</summary>
+          <div className="grid gap-2 sm:grid-cols-2 text-v2-xs font-v2-body">
+            <div className="text-v2-ink-500 uppercase tracking-[0.18em]">
+              <span className="font-semibold">UID</span>
+              <div className="mt-1 font-v2-mono text-v2-ink-300 normal-case tracking-normal break-all">
+                {uid}
+              </div>
+            </div>
+            <div className="text-v2-ink-500 uppercase tracking-[0.18em]">
+              <span className="font-semibold">Created</span>
+              <div className="mt-1 font-v2-body text-v2-ink-200 normal-case tracking-normal">
+                {createdOn}
+              </div>
+            </div>
+          </div>
+        </details>
 
         {/* Sign-In Code */}
         <div className={`${sectionCardCls} p-4`}>

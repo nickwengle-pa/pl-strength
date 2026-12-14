@@ -588,22 +588,22 @@ export const applyPendingCheckinsToSheet = (
 export const SESSION_COLOR_STYLES = [
   {
     badge: "border-v2-danger-700 bg-v2-danger-900/60 text-v2-danger-300",
-    active: "border-rose-600 bg-rose-500 text-v2-ink-50",
+    active: "border-rose-600 bg-v2-accent-700 text-white",
     idle: "border-v2-danger-700 bg-v2-surface-900 text-v2-danger-300 hover:bg-v2-danger-900/40",
   },
   {
     badge: "border-v2-info-600 bg-v2-info-900/60 text-v2-info-300",
-    active: "border-blue-600 bg-blue-500 text-v2-ink-50",
+    active: "border-blue-600 bg-v2-info-600 text-white",
     idle: "border-v2-info-600 bg-v2-surface-900 text-v2-info-300 hover:bg-v2-info-900/30",
   },
   {
     badge: "border-v2-success-700 bg-v2-success-900/60 text-v2-success-300",
-    active: "border-emerald-600 bg-emerald-500 text-v2-ink-50",
+    active: "border-emerald-600 bg-v2-success-600 text-white",
     idle: "border-v2-success-700 bg-v2-surface-900 text-v2-success-300 hover:bg-v2-success-900/30",
   },
   {
     badge: "border-v2-warn-600 bg-v2-warn-900/60 text-v2-warn-300",
-    active: "border-amber-600 bg-amber-500 text-v2-ink-50",
+    active: "border-amber-600 bg-v2-warn-700 text-white",
     idle: "border-v2-warn-600 bg-v2-surface-900 text-v2-warn-300 hover:bg-v2-warn-900/30",
   },
 ] as const;

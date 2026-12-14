@@ -257,15 +257,6 @@ export default function SummaryV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 pb-10">
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-64 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 60% at 50% 0%, rgba(122,15,24,0.12) 0%, transparent 70%)",
-        }}
-      />
-
       <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <header className="flex items-start justify-between gap-4">
           <div>
@@ -438,7 +429,7 @@ export default function SummaryV2() {
           </div>
           <div className="flex items-stretch gap-2">
             <input
-              className="flex-1 min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 px-3 font-v2-mono tabular-nums text-v2-lg text-v2-ink-50 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/30"
+              className="w-0 min-w-0 flex-1 min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 px-3 font-v2-mono tabular-nums text-v2-lg text-v2-ink-50 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/30"
               type="number"
               min={0}
               step="1"

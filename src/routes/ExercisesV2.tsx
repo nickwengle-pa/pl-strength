@@ -179,15 +179,6 @@ export default function ExercisesV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 pb-12 relative overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-64 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 60% at 50% 0%, rgba(122,15,24,0.15) 0%, transparent 70%)",
-        }}
-      />
-
       <div className="relative z-10 max-w-6xl mx-auto px-gutter-mobile md:px-6 py-6 space-y-5">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -195,7 +186,7 @@ export default function ExercisesV2() {
             <div className="flex items-center gap-2">
               <div className="h-px w-7 bg-v2-accent-700" />
               <span className="font-v2-body text-v2-xs text-v2-accent-300 uppercase tracking-[0.24em] font-semibold">
-                Library
+                Technique
               </span>
             </div>
             <h1 className="font-v2-heading text-v2-3xl font-bold text-v2-ink-50 uppercase tracking-tight leading-none mt-2">

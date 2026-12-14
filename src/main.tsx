@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import './index.css';
+import './varsity.css';
 import App, { APP_VERSION } from './App';
 import ErrorBoundary from './ErrorBoundary';
 import { AuthProvider } from './lib/auth';

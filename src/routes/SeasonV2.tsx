@@ -888,7 +888,7 @@ export default function SeasonV2() {
       />
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <header className="space-y-3 border-b border-v2-surface-800 pb-6">
-          <Eyebrow>Seasons</Eyebrow>
+          <Eyebrow>Team history</Eyebrow>
           <h1 className="font-v2-heading text-3xl uppercase tracking-tight text-v2-ink-50">
             Seasons
           </h1>

@@ -327,31 +327,18 @@ export default function SignInV2() {
 
   // ── V2 JSX ─────────────────────────────────────────────────────────────────
 
-  // field-v2 defaults to light bg; this screen is always dark-first so force with !important
   const fieldCls =
     "field-v2 !bg-v2-surface-900 !border-v2-surface-700 !text-v2-ink-100 placeholder:!text-v2-ink-600";
 
   return (
-    <div className="min-h-screen flex flex-col bg-v2-surface-950 overflow-y-auto">
-      {/* Subtle radial glow matching Welcome screen */}
-      <div
-        aria-hidden="true"
-        className="fixed inset-0 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(ellipse 80% 50% at 50% 0%, rgba(122,15,24,0.16) 0%, transparent 65%)",
-        }}
-      />
-
+    <div className="min-h-screen flex flex-col bg-v2-surface-950 border-t-[6px] border-v2-accent-700 overflow-y-auto">
       <div className="relative z-10 flex flex-col flex-1 w-full max-w-md mx-auto px-gutter-mobile">
         {/* ── Mode Chooser ──────────────────────────────────────────── */}
         {mode === null ? (
           <div className="flex flex-col flex-1 justify-center gap-8 py-14">
             {/* Brand header */}
             <div className="text-center space-y-4">
-              <div className="inline-flex items-center justify-center w-16 h-16 rounded-v2-xl bg-v2-surface-900 border border-v2-surface-700 mx-auto">
-                <img src="/assets/dragon.png" alt="" className="w-11 h-11 object-contain opacity-80" />
-              </div>
+              <img src="/assets/dragon.png" alt="Purchase Line Dragons" className="mx-auto h-28 w-28 object-contain" />
               <div className="space-y-1">
                 <h1 className="font-v2-heading text-v2-2xl font-bold text-v2-ink-50 uppercase tracking-tight leading-none">
                   Purchase Line Strength
@@ -368,7 +355,7 @@ export default function SignInV2() {
               <button
                 type="button"
                 onClick={() => chooseSignInMode("athlete")}
-                className="btn-v2-primary w-full min-h-touch-lg font-v2-heading text-v2-lg uppercase tracking-widest"
+                className="btn-v2-primary w-full !min-h-touch-lg font-v2-heading text-v2-lg uppercase tracking-widest"
               >
                 Athlete Login
               </button>
@@ -403,7 +390,7 @@ export default function SignInV2() {
               <span
                 className={`font-v2-body text-v2-xs font-bold uppercase tracking-widest px-3 py-1.5 rounded-v2-full border ${
                   mode === "athlete"
-                    ? "bg-v2-accent-900/40 text-v2-accent-300 border-v2-accent-800/60"
+                    ? "bg-v2-accent-950/40 text-v2-accent-300 border-v2-accent-800/60"
                     : "bg-v2-surface-800 text-v2-ink-400 border-v2-surface-600"
                 }`}
               >

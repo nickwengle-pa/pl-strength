@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   TEAM_DEFINITIONS,
   AthleteAuthError,
@@ -70,19 +70,19 @@ const v2FieldClass =
   "bg-v2-surface-950 border border-v2-surface-700 text-v2-ink-100 rounded-v2-sm px-3 py-2 text-v2-sm font-v2-body placeholder:text-v2-ink-500 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 focus:border-v2-info-500 transition-colors duration-v2-quick";
 
 const v2BtnClass =
-  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold bg-v2-surface-800 border border-v2-surface-700 text-v2-ink-100 hover:bg-v2-surface-700 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-wide font-semibold bg-v2-surface-800 border border-v2-surface-700 text-v2-ink-100 hover:bg-v2-surface-700 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
 
 const v2BtnPrimaryClass =
-  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold bg-v2-info-600 border border-v2-info-600 text-white hover:bg-v2-info-500 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-wide font-semibold bg-v2-info-600 border border-v2-info-600 text-white hover:bg-v2-info-500 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
 
 const v2BtnCtaClass =
-  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold bg-v2-accent-700 border border-v2-accent-700 text-white hover:bg-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center min-h-touch px-4 py-2 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-wide font-semibold bg-v2-accent-700 border border-v2-accent-700 text-white hover:bg-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
 
 const v2BtnDangerClass =
-  "inline-flex items-center justify-center min-h-touch px-3 py-1.5 rounded-v2-sm font-v2-heading text-[10px] uppercase tracking-[0.16em] font-semibold bg-transparent border border-v2-danger-600/60 text-v2-danger-300 hover:bg-v2-danger-600/10 focus:outline-none focus:ring-2 focus:ring-v2-danger-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center min-h-touch px-3 py-1.5 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-wide font-semibold bg-transparent border border-v2-danger-600/60 text-v2-danger-300 hover:bg-v2-danger-600/10 focus:outline-none focus:ring-2 focus:ring-v2-danger-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
 
 const v2BtnSmClass =
-  "inline-flex items-center justify-center min-h-[32px] px-3 py-1 rounded-v2-sm font-v2-heading text-[10px] uppercase tracking-[0.16em] font-semibold bg-v2-surface-800 border border-v2-surface-700 text-v2-ink-100 hover:bg-v2-surface-700 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center min-h-touch sm:min-h-[36px] px-3 py-1 rounded-v2-sm font-v2-heading text-v2-xs uppercase tracking-wide font-semibold bg-v2-surface-800 border border-v2-surface-700 text-v2-ink-100 hover:bg-v2-surface-700 focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 transition-colors duration-v2-quick disabled:opacity-50 disabled:cursor-not-allowed";
 
 export default function RosterV2() {
   const showToast = useToast();
@@ -104,6 +104,7 @@ export default function RosterV2() {
     reason: "graduated" | "left";
   } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const [rosterView, setRosterView] = useState("Athletes");
   const [detailProfile, setDetailProfile] = useState<Profile | null>(null);
   const [detailSessions, setDetailSessions] = useState<SessionRecord[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -142,7 +143,7 @@ export default function RosterV2() {
   const [profilePanelOpen, setProfilePanelOpen] = useState(false);
   const [profileEditDraft, setProfileEditDraft] = useState<Partial<Profile>>({});
   const [profileSaving, setProfileSaving] = useState(false);
-  const { setActiveAthlete, isCoach } = useActiveAthlete();
+  const { activeAthlete, setActiveAthlete, isCoach } = useActiveAthlete();
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [coachTeam, setCoachTeam] = useState<Team | null>(null);
   const [coachLevelFilter, setCoachLevelFilter] = useState<"varsity" | "juniorHigh" | "both">("both");
@@ -357,6 +358,9 @@ export default function RosterV2() {
   useEffect(() => {
     setDetailTab("overview");
     setDetailNarrative(undefined);
+    setLogSessionOpen(false);
+    setEditingName(false);
+    setLogSessionDraft({ lift: "bench", week: 1, cycle: 1, amrapWeight: "", amrapReps: "" });
   }, [selectedUid]);
 
   // Load activity data for athletes
@@ -558,7 +562,7 @@ export default function RosterV2() {
       );
       if (detailProfile?.uid === row.uid) {
         setDetailProfile((prev) =>
-          prev ? { ...prev, accessCode: nextCode ?? null } : prev
+          prev?.uid === row.uid ? { ...prev, accessCode: nextCode ?? null } : prev
         );
       }
       setFlash({
@@ -1473,30 +1477,34 @@ export default function RosterV2() {
 
       {!detailLoading && !detailError && detailProfile && (
         <>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-4 py-3 text-v2-sm font-v2-body">
+          <div className="grid grid-cols-2 gap-2 border-y border-v2-surface-800 py-2 sm:flex sm:flex-wrap sm:justify-between text-v2-sm font-v2-body">
             <span className="text-v2-ink-400">
-              <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] mr-2">Team</span>
+              <span className="font-v2-heading text-v2-xs uppercase block sm:inline tracking-wide mr-2">Team</span>
               <span className="font-semibold text-v2-ink-50">{formatTeamLabel(detailDisplayTeam, "-")}</span>
             </span>
-            <span className="h-4 w-px bg-v2-surface-700" />
             <span className="text-v2-ink-400">
-              <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] mr-2">Unit</span>
+              <span className="font-v2-heading text-v2-xs uppercase block sm:inline tracking-wide mr-2">Unit</span>
               <span className="font-semibold text-v2-ink-50 font-v2-mono tabular-nums">{detailProfile.unit ?? "-"}</span>
             </span>
-            <span className="h-4 w-px bg-v2-surface-700" />
             <span className="text-v2-ink-400">
-              <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] mr-2">Code</span>
+              <span className="font-v2-heading text-v2-xs uppercase block sm:inline tracking-wide mr-2">Code</span>
               <span className="font-v2-mono tabular-nums font-semibold text-v2-info-300">{detailProfile.accessCode ?? "-"}</span>
             </span>
-            <span className="h-4 w-px bg-v2-surface-700" />
             <span className="text-v2-ink-400">
-              <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] mr-2">Created</span>
+              <span className="font-v2-heading text-v2-xs uppercase block sm:inline tracking-wide mr-2">Created</span>
               <span className="font-semibold text-v2-ink-50 font-v2-mono tabular-nums">{detailProfile.createdAt ? new Date(detailProfile.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "-"}</span>
             </span>
           </div>
-
+          {isCoach && selectedRow && selectedRow.uid === detailProfile.uid && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <button type="button" className={v2BtnClass} disabled={busyUid === selectedRow.uid || deleteUid === selectedRow.uid} onClick={() => void handleRegenerate(selectedRow)}>Set Code</button>
+              <button type="button" className={v2BtnClass} onClick={() => { setDetailTab("lifts"); setLogSessionOpen(false); }}>Enter Maxes</button>
+              <button type="button" className={v2BtnCtaClass} onClick={() => { setDetailTab("lifts"); setLogSessionOpen(true); }}>Log Workout</button>
+              {activeAthlete?.uid === selectedRow.uid && <Link className={v2BtnClass} to="/progress">Progress</Link>}
+            </div>
+          )}
           {/* Athlete Review Tabs */}
-          <div className="mt-4 flex flex-wrap items-center gap-1 border-b border-v2-surface-800">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap border-b border-v2-surface-800">
             {(
               [
                 { id: "overview" as const, label: "Overview" },
@@ -1514,7 +1522,7 @@ export default function RosterV2() {
                   key={tab.id}
                   type="button"
                   onClick={() => setDetailTab(tab.id)}
-                  className={`min-h-[38px] px-3.5 py-2 font-v2-heading text-v2-xs font-semibold uppercase tracking-[0.16em] border-b-2 transition-colors ${
+                  className={`min-h-touch px-1 sm:px-3 py-2 font-v2-heading text-v2-xs font-semibold uppercase tracking-wide border-b-2 transition-colors ${
                     active
                       ? "border-v2-info-500 text-v2-ink-50 bg-v2-surface-800/40"
                       : "border-transparent text-v2-ink-400 hover:text-v2-ink-100 hover:bg-v2-surface-800/20"
@@ -1528,65 +1536,32 @@ export default function RosterV2() {
 
           {detailTab === "overview" && (
             <>
-              {/* On the team, or graduated / left: hide and restore */}
-          {(isCoach || isAdminUser) && selectedRow && !isCoachRow(selectedRow) && (() => {
-            const name =
-              `${detailProfile.firstName ?? ""} ${detailProfile.lastName ?? ""}`.trim() || "This athlete";
-            const gone = goneTeamsOf(selectedRow);
-            const activeTeams = selectedRow.teamScopes ?? [];
-            const statusTeam =
-              activeTeamSelection && activeTeams.includes(activeTeamSelection)
-                ? activeTeamSelection
-                : activeTeams[0];
-            if (showInactive && gone.length > 0) {
-              return (
-                <div className="mt-4 space-y-2 rounded-v2-md border border-v2-warn-600/50 bg-v2-warn-600/10 px-4 py-3 text-v2-sm font-v2-body text-v2-ink-200">
-                  {gone.map((team) => (
-                    <div key={team} className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        {selectedRow.inactiveTeams?.[team]?.reason === "graduated"
-                          ? "Graduated from"
-                          : "Left"}{" "}
-                        <span className="font-semibold text-v2-ink-50">{formatTeamLabel(team)}</span>.
-                        Hidden from its roster, sheets and counts.
-                      </span>
-                      <button
-                        type="button"
-                        className={v2BtnSmClass}
-                        disabled={teamStatusBusy}
-                        onClick={() => void handleSetTeamStatus(selectedRow.uid, name, team, null)}
-                      >
-                        {teamStatusBusy ? "Working..." : "Restore To Team"}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              );
-            }
-            if (showInactive || !statusTeam) return null;
-            return (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-4 py-3 text-v2-xs font-v2-body text-v2-ink-400">
-                <span>
-                  Not on {formatTeamLabel(statusTeam)} any more? Hiding keeps every lift.
-                </span>
-                <span className="flex flex-wrap gap-2">
-                  {(["graduated", "left"] as const).map((reason) => (
-                    <button
-                      key={reason}
-                      type="button"
-                      className={v2BtnSmClass}
-                      disabled={teamStatusBusy}
-                      onClick={() =>
-                        setTeamStatusConfirm({ uid: selectedRow.uid, name, team: statusTeam, reason })
-                      }
-                    >
-                      {reason === "graduated" ? "Mark As Graduated" : "Mark As Left The Team"}
-                    </button>
-                  ))}
-                </span>
-              </div>
-            );
-          })()}
+              <section className="mt-4">
+                <V2SectionLabel>Current lifts</V2SectionLabel>
+                <table className="mt-2 w-full table-fixed text-right text-v2-sm tabular-nums">
+                  <thead className="text-v2-ink-400"><tr><th className="text-left py-2">Lift</th><th>Training max</th><th>Best est. 1RM</th></tr></thead>
+                  <tbody>{liftSummaries.map((summary) => {
+                    const tm = detailProfile.tm?.[summary.lift];
+                    return (
+                      <tr key={summary.lift} className="border-t border-v2-surface-800">
+                        <th className="py-2 text-left font-semibold">{summary.label}</th>
+                        <td className="py-2 font-bold text-v2-accent-300">{tm ? formatWeight(tm) + " " + detailProfile.unit : "—"}</td>
+                        <td>
+                          {summary.bestEst
+                            ? `${formatWeight(
+                                roundToPlate(
+                                  summary.bestEst.value,
+                                  summary.bestEst.unit,
+                                  summary.bestEst.unit === "lb" ? 5 : 2.5
+                                )
+                              )} ${summary.bestEst.unit}`
+                            : "-"}
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              </section>
 
           {/* Athlete Profile & Combine Metrics */}
           {(isCoach || isAdminUser) && (
@@ -1764,15 +1739,13 @@ export default function RosterV2() {
 
           {/* Starting Point */}
           {(startingPoints.startedAt || startingPoints.perLift.some((p) => p.earliest)) && (
-            <div className="rounded-v2-md border border-v2-info-600/40 bg-v2-surface-900 p-4 mt-4">
-              <div className="flex items-center justify-between mb-3">
-                <V2SectionLabel>Starting Point</V2SectionLabel>
+              <details className="mt-4 rounded-v2-md border border-v2-surface-800 p-4">
+                <summary className="cursor-pointer font-semibold text-v2-accent-300">Starting point</summary>
                 {startingPoints.startedAt && (
                   <div className="font-v2-mono tabular-nums text-v2-xs text-v2-ink-300">
                     Started {new Date(startingPoints.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                   </div>
                 )}
-              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {startingPoints.perLift.map((entry) => {
                   const s = entry.earliest;
@@ -1816,13 +1789,13 @@ export default function RosterV2() {
                   );
                 })}
               </div>
-            </div>
+            </details>
           )}
 
           {/* Attendance Breakdown */}
           {detailAttendance && (
             <div className="rounded-v2-md border border-v2-success-600/40 bg-v2-surface-900 p-4 mt-4">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
                 <V2SectionLabel>Attendance</V2SectionLabel>
                 <div className="flex items-center gap-3">
                   <div className="inline-flex rounded-v2-sm border border-v2-surface-700 overflow-hidden">
@@ -1890,171 +1863,77 @@ export default function RosterV2() {
               )}
             </div>
           )}
+              {/* On the team, or graduated / left: hide and restore */}
+          {(isCoach || isAdminUser) && selectedRow && !isCoachRow(selectedRow) && (() => {
+            const name =
+              `${detailProfile.firstName ?? ""} ${detailProfile.lastName ?? ""}`.trim() || "This athlete";
+            const gone = goneTeamsOf(selectedRow);
+            const activeTeams = selectedRow.teamScopes ?? [];
+            const statusTeam =
+              activeTeamSelection && activeTeams.includes(activeTeamSelection)
+                ? activeTeamSelection
+                : activeTeams[0];
+            if (showInactive && gone.length > 0) {
+              return (
+                <div className="mt-4 space-y-2 rounded-v2-md border border-v2-warn-600/50 bg-v2-warn-600/10 px-4 py-3 text-v2-sm font-v2-body text-v2-ink-200">
+                  {gone.map((team) => (
+                    <div key={team} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {selectedRow.inactiveTeams?.[team]?.reason === "graduated"
+                          ? "Graduated from"
+                          : "Left"}{" "}
+                        <span className="font-semibold text-v2-ink-50">{formatTeamLabel(team)}</span>.
+                        Hidden from its roster, sheets and counts.
+                      </span>
+                      <button
+                        type="button"
+                        className={v2BtnSmClass}
+                        disabled={teamStatusBusy}
+                        onClick={() => void handleSetTeamStatus(selectedRow.uid, name, team, null)}
+                      >
+                        {teamStatusBusy ? "Working..." : "Restore To Team"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            if (showInactive || !statusTeam) return null;
+            return (
+                  <details className="mt-4 border-t border-v2-surface-800 pt-3">
+                    <summary className="cursor-pointer py-2 text-v2-sm font-semibold text-v2-ink-300">Manage team status</summary>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-4 py-3 text-v2-xs font-v2-body text-v2-ink-400">
+                <span>
+                  Not on {formatTeamLabel(statusTeam)} any more? Hiding keeps every lift.
+                </span>
+                <span className="flex flex-wrap gap-2">
+                  {(["graduated", "left"] as const).map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      className={v2BtnSmClass}
+                      disabled={teamStatusBusy}
+                      onClick={() =>
+                        setTeamStatusConfirm({ uid: selectedRow.uid, name, team: statusTeam, reason })
+                      }
+                    >
+                      {reason === "graduated" ? "Mark As Graduated" : "Mark As Left The Team"}
+                    </button>
+                  ))}
+                </span>
+              </div>
+                  </details>
+            );
+          })()}
             </>
           )}
 
           {detailTab === "lifts" && (
             <div className="space-y-4 mt-4">
-          <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4">
-            <div className="flex flex-col gap-1 mb-4 sm:flex-row sm:items-center sm:justify-between">
-              <V2SectionLabel>Lift Summary &amp; Quick Edit</V2SectionLabel>
-              <div className="text-v2-xs text-v2-ink-400 font-v2-body">
-                Review recent logs and adjust training max numbers on the fly.
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-v2-sm border-collapse">
-                <thead>
-                  <tr className="bg-v2-surface-900 border-b border-v2-surface-800">
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Lift</th>
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Week</th>
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Training Max</th>
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Best Est 1RM</th>
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Last Session</th>
-                    <th className="px-3 py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {liftSummaries.map((summary) => {
-                    const draftValue = tmDraft[summary.lift];
-                    const draftWeek = liftWeekDraft[summary.lift] ?? 1;
-                    const isSaving = tmSaving === summary.lift;
-                    const latest = summary.latest;
-                    const isRemax = latest?.type === "remax";
-                    const latestMeta = latest
-                      ? isRemax
-                        ? ""
-                        : [`C${latest.cycle ?? 1} W${latest.week}`, latest.pr ? "PR" : ""]
-                            .filter(Boolean)
-                            .join(" / ")
-                      : "";
-                    return (
-                      <tr key={summary.lift} className="border-t border-v2-surface-800 hover:bg-v2-surface-800/50 transition-colors duration-v2-quick">
-                        <td className="px-3 py-2 capitalize font-v2-heading font-semibold text-v2-ink-50 uppercase tracking-[0.12em] text-v2-sm">
-                          {summary.label}
-                        </td>
-                        <td className="px-3 py-2">
-                          <select
-                            className={`${v2FieldClass} py-1.5`}
-                            value={draftWeek}
-                            onChange={(event) =>
-                              handleLiftWeekChange(summary.lift, Number(event.target.value) as Week)
-                            }
-                          >
-                            {[1, 2, 3].map((week) => (
-                              <option key={week} value={week}>
-                                {week}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min={0}
-                              step="1"
-                              className={`${v2FieldClass} w-24 font-v2-mono tabular-nums py-1.5`}
-                              value={draftValue}
-                              onChange={(event) =>
-                                handleTmDraftChange(summary.lift, event.target.value)
-                              }
-                              placeholder="--"
-                            />
-                            <span className="text-v2-xs text-v2-ink-500 font-v2-mono">
-                              {detailProfile.unit}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 font-v2-mono tabular-nums text-v2-ink-100">
-                          {summary.bestEst
-                            ? `${formatWeight(
-                                roundToPlate(
-                                  summary.bestEst.value,
-                                  summary.bestEst.unit,
-                                  summary.bestEst.unit === "lb" ? 5 : 2.5
-                                )
-                              )} ${summary.bestEst.unit}`
-                            : "-"}
-                        </td>
-                        <td className="px-3 py-2">
-                          {latest ? (
-                            <div className="space-y-0.5 text-v2-xs text-v2-ink-300 font-v2-body">
-                              <div className="font-v2-mono tabular-nums font-semibold text-v2-ink-100">
-                                {latest.createdAt
-                                  ? new Date(latest.createdAt).toLocaleDateString()
-                                  : "-"}
-                              </div>
-                              {isRemax ? (
-                                <>
-                                  <div className="font-v2-heading uppercase tracking-[0.18em] text-purple-300 font-semibold">Remax</div>
-                                  <div className="font-v2-mono tabular-nums">
-                                    Est 1RM:{" "}
-                                    {latest.est1rm
-                                      ? `${roundToPlate(latest.est1rm, latest.unit, latest.unit === "lb" ? 5 : 2.5)} ${latest.unit}`
-                                      : "-"}
-                                  </div>
-                                  <div className="font-v2-mono tabular-nums">
-                                    TM:{" "}
-                                    {latest.tm
-                                      ? `${latest.tm} ${latest.unit}`
-                                      : "-"}
-                                  </div>
-                                </>
-                              ) : (
-                                <>
-                                  <div className="font-v2-mono tabular-nums">
-                                    {latest.amrap?.weight ?? 0} {latest.unit} x{" "}
-                                    {latest.amrap?.reps ?? 0}
-                                  </div>
-                                  {latestMeta && (
-                                    <div className="text-v2-ink-500 font-v2-mono tabular-nums">{latestMeta}</div>
-                                  )}
-                                </>
-                              )}
-                              <div className="text-v2-ink-500 font-v2-mono tabular-nums">
-                                Logs: {summary.totalSessions}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="space-y-0.5 text-v2-xs text-v2-ink-500 font-v2-body">
-                              <div>No sessions yet</div>
-                              <div className="font-v2-mono tabular-nums">Logs: {summary.totalSessions}</div>
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <button
-                            type="button"
-                            className={v2BtnSmClass}
-                            disabled={isSaving || !detailProfile}
-                            onClick={() => handleSaveTm(summary.lift)}
-                          >
-                            {isSaving ? "Saving..." : "Save"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {isCoach && detailProfile && (
-            <ProgressionAdvisorCard
-              profile={detailProfile}
-              sessions={detailSessions}
-              attendance={detailAttendance}
-              team={detailDisplayTeam}
-              onApplySuggestedTm={handleApplySuggestedTm}
-            />
-          )}
-
           {isCoach && (
             <div className="rounded-v2-md border border-v2-info-600/40 bg-v2-surface-900 p-4">
-              <div className="flex items-center justify-between mb-3">
-                <V2SectionLabel>Log Session For Athlete</V2SectionLabel>
+              <div className="flex items-center justify-between gap-2">
+                <V2SectionLabel>Log workout</V2SectionLabel>
                 <button
                   className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-info-300 hover:text-v2-info-200 underline underline-offset-4"
                   onClick={() => setLogSessionOpen((v) => !v)}
@@ -2063,7 +1942,7 @@ export default function RosterV2() {
                 </button>
               </div>
               {logSessionOpen && (
-                <div className="space-y-3">
+                <div className="mt-3 space-y-3">
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <label className="flex flex-col gap-1.5">
                       <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-ink-400 font-semibold">Lift</span>
@@ -2126,13 +2005,168 @@ export default function RosterV2() {
                   <button
                     className={v2BtnPrimaryClass}
                     onClick={handleLogSession}
-                    disabled={logSessionSaving}
+                    disabled={logSessionSaving || !logSessionDraft.amrapWeight.trim() || !logSessionDraft.amrapReps.trim()}
                   >
                     {logSessionSaving ? "Saving..." : "Save Session"}
                   </button>
                 </div>
               )}
             </div>
+          )}
+          <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 p-4">
+            <div className="flex flex-col gap-1 mb-4 sm:flex-row sm:items-center sm:justify-between">
+              <V2SectionLabel>Lift Summary &amp; Quick Edit</V2SectionLabel>
+              <div className="text-v2-xs text-v2-ink-400 font-v2-body">
+                Edit the week or training max, then save each lift.
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="block w-full text-v2-sm border-collapse md:table">
+                <thead className="hidden md:table-header-group">
+                  <tr className="bg-v2-surface-900 border-b border-v2-surface-800">
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Lift</th>
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Week</th>
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Training Max</th>
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Best Est 1RM</th>
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Last Session</th>
+                    <th className="min-w-0 md:px-3 md:py-2 text-left font-v2-heading uppercase tracking-[0.18em] text-v2-xs text-v2-ink-400 font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="block md:table-row-group">
+                  {liftSummaries.map((summary) => {
+                    const draftValue = tmDraft[summary.lift];
+                    const draftWeek = liftWeekDraft[summary.lift] ?? 1;
+                    const isSaving = tmSaving === summary.lift;
+                    const latest = summary.latest;
+                    const isRemax = latest?.type === "remax";
+                    const latestMeta = latest
+                      ? isRemax
+                        ? ""
+                        : [`C${latest.cycle ?? 1} W${latest.week}`, latest.pr ? "PR" : ""]
+                            .filter(Boolean)
+                            .join(" / ")
+                      : "";
+                    return (
+                      <tr key={summary.lift} className="grid grid-cols-2 gap-2 border-t border-v2-surface-800 py-3 md:table-row md:py-0 hover:bg-v2-surface-800/50 transition-colors duration-v2-quick">
+                        <td className="min-w-0 md:px-3 md:py-2 col-span-2 font-v2-heading font-semibold text-v2-ink-50 uppercase tracking-[0.12em] text-v2-sm">
+                          {summary.label}
+                        </td>
+                        <td className="min-w-0 md:px-3 md:py-2">
+                          <span className="block text-v2-xs md:hidden">Week</span><select aria-label={summary.label + " week"}
+                            className={`${v2FieldClass} py-1.5`}
+                            value={draftWeek}
+                            onChange={(event) =>
+                              handleLiftWeekChange(summary.lift, Number(event.target.value) as Week)
+                            }
+                          >
+                            {[1, 2, 3].map((week) => (
+                              <option key={week} value={week}>
+                                {week}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="min-w-0 md:px-3 md:py-2">
+                          <span className="block text-v2-xs md:hidden">Training max</span><div className="flex items-center gap-2">
+                            <input
+                              type="number" aria-label={summary.label + " training max"}
+                              min={0}
+                              step="1"
+                              className={`${v2FieldClass} min-w-0 w-full md:w-24 font-v2-mono tabular-nums py-1.5`}
+                              value={draftValue}
+                              onChange={(event) =>
+                                handleTmDraftChange(summary.lift, event.target.value)
+                              }
+                              placeholder="--"
+                            />
+                            <span className="text-v2-xs text-v2-ink-500 font-v2-mono">
+                              {detailProfile.unit}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="min-w-0 md:px-3 md:py-2 font-v2-mono tabular-nums text-v2-ink-100">
+                          <span className="block text-v2-xs md:hidden">Best est. 1RM</span>{summary.bestEst
+                            ? `${formatWeight(
+                                roundToPlate(
+                                  summary.bestEst.value,
+                                  summary.bestEst.unit,
+                                  summary.bestEst.unit === "lb" ? 5 : 2.5
+                                )
+                              )} ${summary.bestEst.unit}`
+                            : "-"}
+                        </td>
+                        <td className="min-w-0 md:px-3 md:py-2">
+                          <span className="block text-v2-xs md:hidden">Last session</span>{latest ? (
+                            <div className="space-y-0.5 text-v2-xs text-v2-ink-300 font-v2-body">
+                              <div className="font-v2-mono tabular-nums font-semibold text-v2-ink-100">
+                                {latest.createdAt
+                                  ? new Date(latest.createdAt).toLocaleDateString()
+                                  : "-"}
+                              </div>
+                              {isRemax ? (
+                                <>
+                                  <div className="font-v2-heading uppercase tracking-[0.18em] text-purple-300 font-semibold">Remax</div>
+                                  <div className="font-v2-mono tabular-nums">
+                                    Est 1RM:{" "}
+                                    {latest.est1rm
+                                      ? `${roundToPlate(latest.est1rm, latest.unit, latest.unit === "lb" ? 5 : 2.5)} ${latest.unit}`
+                                      : "-"}
+                                  </div>
+                                  <div className="font-v2-mono tabular-nums">
+                                    TM:{" "}
+                                    {latest.tm
+                                      ? `${latest.tm} ${latest.unit}`
+                                      : "-"}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="font-v2-mono tabular-nums">
+                                    {latest.amrap?.weight ?? 0} {latest.unit} x{" "}
+                                    {latest.amrap?.reps ?? 0}
+                                  </div>
+                                  {latestMeta && (
+                                    <div className="text-v2-ink-500 font-v2-mono tabular-nums">{latestMeta}</div>
+                                  )}
+                                </>
+                              )}
+                              <div className="text-v2-ink-500 font-v2-mono tabular-nums">
+                                Logs: {summary.totalSessions}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-0.5 text-v2-xs text-v2-ink-500 font-v2-body">
+                              <div>No sessions yet</div>
+                              <div className="font-v2-mono tabular-nums">Logs: {summary.totalSessions}</div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="min-w-0 md:px-3 md:py-2">
+                          <button
+                            type="button"
+                            className={v2BtnClass + " w-full md:w-auto"}
+                            disabled={isSaving || !detailProfile}
+                            onClick={() => handleSaveTm(summary.lift)}
+                          >
+                            {isSaving ? "Saving..." : "Save"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {isCoach && detailProfile && (
+            <ProgressionAdvisorCard
+              profile={detailProfile}
+              sessions={detailSessions}
+              attendance={detailAttendance}
+              team={detailDisplayTeam}
+              onApplySuggestedTm={handleApplySuggestedTm}
+            />
           )}
             </div>
           )}
@@ -2444,7 +2478,7 @@ export default function RosterV2() {
 
   return (
     <div className="min-h-screen bg-v2-surface-950">
-      <div className="max-w-[1400px] mx-auto px-4 lg:px-6 py-6 space-y-5">
+      <div className="max-w-[1400px] mx-auto px-4 lg:px-6 py-4 space-y-3">
         <ConfirmModal
           isOpen={deleteConfirm !== null}
           title={deleteConfirm?.kind === "coach" ? "Remove Coach" : "Delete Athlete"}
@@ -2459,20 +2493,18 @@ export default function RosterV2() {
           variant="danger"
         />
 
-        {/* Page header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
-          <div className="flex items-center gap-3">
-            <div className="h-px w-8 bg-v2-info-600" />
-            <h1 className="font-v2-heading text-v2-2xl font-semibold text-v2-ink-50 uppercase tracking-[0.08em]">
-              Roster
-            </h1>
-            <span className="font-v2-heading text-v2-xs uppercase tracking-[0.22em] text-v2-ink-500">
-              Coach Tools
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b-2 border-v2-ink-50">
+          <h1 className="font-v2-heading sm:pb-1">Roster</h1>
+          <div className="flex w-full justify-between gap-2 sm:w-auto sm:gap-5">
+            {["Athletes", "Live Activity", "Coaches"].map((view) => (
+              <button key={view} type="button" aria-pressed={rosterView === view} onClick={() => setRosterView(view)}
+                className={"min-h-touch border-b-4 font-v2-heading font-semibold text-sm uppercase tracking-wide " + (rosterView === view ? "border-v2-accent-700 text-v2-accent-300" : "border-transparent text-v2-ink-400 hover:text-v2-ink-100")}>
+                {view}<span className="ml-1 tabular-nums text-v2-xs">{view === "Athletes" ? filteredAthleteRows.length : view === "Coaches" ? filteredCoachRows.length : liveSessionFeed.length}</span>
+              </button>
+            ))}
           </div>
         </div>
-
-        {flash && (
+        {!detailModalOpen && flash && (
           <div
             className={`rounded-v2-md border px-4 py-3 text-v2-sm font-v2-body shadow-v2-elev-1 ${
               flash.kind === "success"
@@ -2483,8 +2515,7 @@ export default function RosterV2() {
             {flash.text}
           </div>
         )}
-
-        {/* COACHES SECTION */}
+        {rosterView === "Coaches" && (
         <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-v2-surface-800">
             <div className="flex items-center gap-3">
@@ -2593,9 +2624,8 @@ export default function RosterV2() {
             </table>
           </div>
         </div>
-
-        {/* LIVE ACTIVITY FEED */}
-        {liveSessionFeed.length > 0 && (
+        )}
+        {rosterView === "Live Activity" && (liveSessionFeed.length > 0 ? (
           <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1 overflow-hidden">
             <div className="flex items-center gap-3 px-4 py-3 border-b border-v2-surface-800">
               <span className="relative flex h-2 w-2">
@@ -2660,23 +2690,36 @@ export default function RosterV2() {
               </table>
             </div>
           </div>
-        )}
-
+        ) : <p className="py-6 text-center text-v2-sm text-v2-ink-400">No workouts logged today.</p>)}
         {/* ATHLETES SECTION */}
-        <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
-          <div className="p-4 lg:p-5 space-y-4 border-b border-v2-surface-800">
-            <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-              <div className="space-y-2">
-                <V2SectionLabel>Athletes</V2SectionLabel>
-                <h3 className="font-v2-heading text-v2-xl font-semibold text-v2-ink-50 uppercase tracking-tight">
-                  {showInactive ? "Graduated / Left" : "Roster"}{" "}
-                  <span className="font-v2-mono tabular-nums text-v2-ink-500 text-v2-base font-normal">({filteredAthleteRows.length})</span>
-                </h3>
-                <p className="text-v2-xs text-v2-ink-400 font-v2-body">
-                  {showInactive
-                    ? "No longer on the team. Click a row to see their lifting history or restore them."
-                    : "Click a row to review recent sessions and TM numbers."}
-                </p>
+        <div hidden={rosterView !== "Athletes"} className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1">
+          <div className="p-3 lg:p-4 space-y-3 border-b border-v2-surface-800">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex-1 min-w-0 md:min-w-[200px]">
+                <div className="relative">
+                  <input
+                    id="athlete-search"
+                    name="search"
+                    type="text"
+                    aria-label="Search athletes" placeholder="Search athletes"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className={`${v2FieldClass} min-h-touch w-full pl-10 pr-10`}
+                  />
+                  <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 fill-none stroke-v2-ink-500 stroke-2 pointer-events-none" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                  {searchQuery && (
+                    <button
+                      aria-label="Clear search" onClick={() => setSearchQuery("")}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-v2-ink-500 hover:text-v2-ink-200 transition-colors duration-v2-quick"
+                    >
+                      <svg className="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
               </div>
               {(isCoach || isAdminUser) && (
                 <div className="flex flex-wrap gap-2">
@@ -2700,7 +2743,7 @@ export default function RosterV2() {
                   {isAdminUser && (
                     <button
                       type="button"
-                      className={v2BtnClass}
+                      className={v2BtnSmClass}
                       onClick={handleBackfillDates}
                       disabled={backfillRunning}
                     >
@@ -2710,7 +2753,7 @@ export default function RosterV2() {
                   {isMobileLayout && (
                     <button
                       type="button"
-                      className={v2BtnClass}
+                      className={v2BtnSmClass}
                       onClick={() => setShowAthleteTableOnMobile((prev) => !prev)}
                     >
                       {showAthleteTableOnMobile
@@ -2731,36 +2774,8 @@ export default function RosterV2() {
               </div>
             )}
 
-            {/* Search and Filter Controls */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:flex-wrap">
-              {/* Search Box */}
-              <div className="flex-1 min-w-[220px]">
-                <div className="relative">
-                  <input
-                    id="athlete-search"
-                    name="search"
-                    type="text"
-                    placeholder="Search athletes..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className={`${v2FieldClass} w-full pl-10`}
-                  />
-                  <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 fill-none stroke-v2-ink-500 stroke-2 pointer-events-none" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                  </svg>
-                  {searchQuery && (
-                    <button
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-v2-ink-500 hover:text-v2-ink-200 transition-colors duration-v2-quick"
-                    >
-                      <svg className="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-              </div>
-
+            {showInactive && <p className="text-v2-sm text-v2-ink-300">Graduated or left the team. Select an athlete to review their lifts or restore them.</p>}
+            <div className="flex flex-wrap gap-3 items-center">
               {/* Team Filter */}
               {isAdminUser && (
                 <div className="flex items-center gap-2">
@@ -2768,7 +2783,7 @@ export default function RosterV2() {
                   <select
                     id="roster-team-filter"
                     value={teamFilter}
-                    onChange={(e) => setTeamFilter(e.target.value as Team | "all")}
+                    onChange={(e) => { setTeamFilter(e.target.value as Team | "all"); setAdminAthleteFilter("all"); }}
                     className={v2FieldClass}
                   >
                     <option value="all">All Teams</option>
@@ -2783,12 +2798,12 @@ export default function RosterV2() {
 
               {/* Level Filter for Coaches */}
               {!isAdminUser && coachTeam && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-ink-400 font-semibold">Level</span>
                   <div className="inline-flex rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 p-0.5 gap-0.5">
                     <button
                       onClick={() => setCoachLevelFilter("varsity")}
-                      className={`px-3 py-1.5 font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
+                      className={`px-2 py-1.5 font-v2-heading text-v2-xs uppercase tracking-wide font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
                         coachLevelFilter === "varsity"
                           ? "bg-v2-info-600 text-white"
                           : "text-v2-ink-300 hover:bg-v2-surface-800"
@@ -2798,7 +2813,7 @@ export default function RosterV2() {
                     </button>
                     <button
                       onClick={() => setCoachLevelFilter("juniorHigh")}
-                      className={`px-3 py-1.5 font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
+                      className={`px-2 py-1.5 font-v2-heading text-v2-xs uppercase tracking-wide font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
                         coachLevelFilter === "juniorHigh"
                           ? "bg-v2-info-600 text-white"
                           : "text-v2-ink-300 hover:bg-v2-surface-800"
@@ -2808,7 +2823,7 @@ export default function RosterV2() {
                     </button>
                     <button
                       onClick={() => setCoachLevelFilter("both")}
-                      className={`px-3 py-1.5 font-v2-heading text-v2-xs uppercase tracking-[0.16em] font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
+                      className={`px-2 py-1.5 font-v2-heading text-v2-xs uppercase tracking-wide font-semibold rounded-v2-sm transition-colors duration-v2-quick min-h-[36px] ${
                         coachLevelFilter === "both"
                           ? "bg-v2-info-600 text-white"
                           : "text-v2-ink-300 hover:bg-v2-surface-800"
@@ -2820,17 +2835,17 @@ export default function RosterV2() {
                 </div>
               )}
 
-              {/* Admin Athlete Filter */}
-              {isAdminUser && (
+              {/* Optional second team for athletes on multiple rosters */}
+              {isAdminUser && teamFilter !== "all" && (
                 <label className="flex items-center gap-2">
-                  <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-ink-400 font-semibold">Filter</span>
+                  <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-ink-400 font-semibold">Also on</span>
                   <select
                     className={v2FieldClass}
                     value={adminAthleteFilter}
                     onChange={(event) => setAdminAthleteFilter(event.target.value as Team | "all")}
                   >
-                    <option value="all">All teams</option>
-                    {TEAM_DEFINITIONS.map((definition) => (
+                    <option value="all">Any team</option>
+                    {TEAM_DEFINITIONS.filter(def => def.id !== teamFilter).map((definition) => (
                       <option key={definition.id} value={definition.id}>
                         {definition.label}
                       </option>
@@ -2840,10 +2855,10 @@ export default function RosterV2() {
               )}
 
               {(isCoach || isAdminUser) && (
-                <label className="flex items-center gap-2">
+                <label className="min-w-0 flex items-center gap-2">
                   <span className="font-v2-heading text-v2-xs uppercase tracking-[0.18em] text-v2-ink-400 font-semibold">Sort</span>
                   <select
-                    className={v2FieldClass}
+                    className={v2FieldClass + " min-w-0"}
                     value={`${sortField ?? "lastName"}:${sortDirection}`}
                     onChange={(event) => applySortSelection(event.target.value)}
                   >
@@ -3008,7 +3023,7 @@ export default function RosterV2() {
           )}
 
           {useMobileAthleteCards && (
-            <div className="p-4 space-y-2.5">
+            <div className="divide-y divide-v2-surface-800">
               {filteredAthleteRows.map((r, index) => {
                 const selected = selectedUid === r.uid;
                 const rowKey = r.uid ? `${r.uid}-${index}` : `row-${index}`;
@@ -3049,9 +3064,9 @@ export default function RosterV2() {
                         handleSelectAthlete(r);
                       }
                     }}
-                    className={`rounded-v2-md border p-3.5 transition-colors duration-v2-quick focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 ${
+                    className={`px-3 py-3 transition-colors duration-v2-quick focus:outline-none focus:ring-2 focus:ring-v2-info-500 focus:ring-offset-2 focus:ring-offset-v2-surface-950 ${
                       selected
-                        ? "border-v2-info-600 bg-v2-info-600/5"
+                        ? "bg-v2-accent-700/5"
                         : "border-v2-surface-800 bg-v2-surface-900 hover:border-v2-info-600/50 hover:bg-v2-surface-800/50"
                     }`}
                   >
@@ -3296,7 +3311,7 @@ export default function RosterV2() {
           )}
         </div>
 
-        {selectedUid && !detailModalOpen && (
+        {rosterView === "Athletes" && selectedUid && !detailModalOpen && (
           <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-1 p-4 lg:p-5 space-y-4">
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               {detailHeader}
@@ -3330,13 +3345,14 @@ export default function RosterV2() {
 
         {detailModalOpen && selectedUid && (
           <div
-            className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 backdrop-blur-sm p-4"
+            className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 backdrop-blur-sm p-1.5 sm:p-4"
             onClick={() => setDetailModalOpen(false)}
             role="dialog"
             aria-modal="true"
+            aria-label="Athlete review"
           >
             <div
-              className="w-full max-w-5xl rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-2 p-5 lg:p-6 space-y-4 mt-8"
+              className="w-full max-w-5xl rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 shadow-v2-elev-2 min-w-0 p-3 sm:p-5 space-y-3 sm:mt-8"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -3361,6 +3377,17 @@ export default function RosterV2() {
                   </button>
                 </div>
               </div>
+        {flash && (
+          <div role="status"
+            className={`rounded-v2-md border px-4 py-3 text-v2-sm font-v2-body shadow-v2-elev-1 ${
+              flash.kind === "success"
+                ? "border-v2-success-600/50 bg-v2-success-600/10 text-v2-success-300"
+                : "border-v2-danger-600/50 bg-v2-danger-600/10 text-v2-danger-300"
+            }`}
+          >
+            {flash.text}
+          </div>
+        )}
               {detailBody}
             </div>
           </div>

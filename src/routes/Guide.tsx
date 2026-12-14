@@ -44,33 +44,30 @@ export default function Guide() {
   }, []);
 
   return (
-    <div className="card">
-      <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-        <p className="text-blue-900 text-sm">
-          <strong>New To The App?</strong> Visit Your{" "}
-          <Link to="/profile" className="text-brand-600 underline font-medium">
-            Profile Page
-          </Link>{" "}
-          And Click "Show Tutorial Again" To See The Interactive Walkthrough.
-        </p>
-      </div>
-
-      <h3 className="text-lg font-semibold mb-2">Program Guide (PDF)</h3>
+    <div className="mx-auto max-w-5xl px-4 py-6">
+      <h1 className="font-v2-heading mb-4">Program Guide</h1>
+      <p className="mb-4 p-4 bg-v2-surface-900 border-l-4 border-v2-accent-700 text-sm">
+        New to PL Strength? Open your{" "}
+        <Link to="/profile" className="text-v2-accent-300 underline font-semibold">
+          profile
+        </Link>{" "}
+        and select “Show Tutorial Again” for a walkthrough.
+      </p>
 
       {error && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-sm">
+        <div className="p-4 bg-v2-warn-950/30 border border-v2-warn-600 rounded-v2-sm text-v2-warn-300 text-sm">
           {error}
         </div>
       )}
 
       {!error && !url && (
-        <div className="p-4 text-gray-500 text-sm">Loading the program guide...</div>
+        <div className="p-4 text-v2-ink-400 text-sm">Loading the program guide...</div>
       )}
 
       {url && (
         <>
           <div className="flex gap-2 mb-3">
-            <a className="btn-primary" href={url} target="_blank" rel="noreferrer">
+            <a className="btn-v2-primary" href={url} target="_blank" rel="noreferrer">
               Open PDF In New Tab
             </a>
           </div>

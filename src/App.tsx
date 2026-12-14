@@ -27,7 +27,7 @@ const SeasonV2 = lazy(() => import("./routes/SeasonV2"));
 const Guide = lazy(() => import("./routes/Guide"));
 
 // App version - keep in sync with public/sw.js CACHE_NAME
-export const APP_VERSION = "3.1.3";
+export const APP_VERSION = "3.2.0";
 
 function RouteLoader() {
   return (
@@ -87,7 +87,7 @@ export default function App() {
   return (
     <ToastProvider>
       <ActiveAthleteProvider>
-        <div className="min-h-full flex flex-col">
+        <div className="app-shell min-h-full flex flex-col">
           <div className="print:hidden">
             <NavV2 />
             <ActiveAthleteBanner />
@@ -116,7 +116,7 @@ export default function App() {
               </Routes>
             </Suspense>
           </main>
-          <footer className="py-2 text-center text-xs text-gray-400 print:hidden">
+          <footer className="py-2 text-center text-xs text-v2-ink-400 print:hidden">
             v{APP_VERSION}
           </footer>
         </div>

@@ -1,0 +1,238 @@
+/* Varsity. Neutral tokens describe surfaces and text in both color schemes.
+   The rgb channels allow Tailwind's per-utility opacity modifiers. */
+:root {
+  --page-rgb: 249 248 244;
+  --panel-rgb: 255 255 255;
+  --line-rgb: 218 218 212;
+  --edge-rgb: 185 187 183;
+  --ink-rgb: 25 27 29;
+  --body-rgb: 53 58 61;
+  --muted-rgb: 90 96 99;
+  --soft: #efeee9;
+  --paper: rgb(var(--page-rgb));
+  --panel: rgb(var(--panel-rgb));
+  --ink: rgb(var(--ink-rgb));
+  --muted: rgb(var(--muted-rgb));
+  --rule: rgb(var(--line-rgb));
+  --varsity: #921729;
+  --varsity-solid: #961a2b;
+  --display: Impact, "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --red-text: 150 26 43;
+  --blue-text: 28 74 130;
+  --green-text: 12 103 73;
+  --amber-text: 136 69 6;
+  --red-tint: 247 206 212;
+  --blue-tint: 195 219 245;
+  --green-tint: 180 228 212;
+  --amber-tint: 249 220 161;
+}
+html.theme-dark {
+  --page-rgb: 18 20 23;
+  --panel-rgb: 29 32 36;
+  --line-rgb: 57 62 67;
+  --edge-rgb: 83 89 96;
+  --ink-rgb: 250 250 248;
+  --body-rgb: 218 221 225;
+  --muted-rgb: 175 181 189;
+  --soft: #292c30;
+  --varsity: #ffacb7;
+  --red-text: 255 172 183;
+  --blue-text: 146 199 255;
+  --green-text: 109 228 178;
+  --amber-text: 253 211 125;
+  --red-tint: 93 23 39;
+  --blue-tint: 25 54 92;
+  --green-tint: 14 80 65;
+  --amber-tint: 108 60 20;
+}
+body, .theme-dark body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Barlow", "Segoe UI", system-ui, sans-serif;
+}
+body { font-variant-numeric: tabular-nums; }
+:where(button,a,input,textarea,select,summary):focus-visible {
+  outline: 3px solid #478ad5;
+  outline-offset: 2px;
+}
+button, a { touch-action: manipulation; }
+:where(input,textarea,select) { min-width: 0; max-width: 100%; }
+:where(select) option { background-color: var(--panel); color: var(--ink); }
+.font-v2-heading:is(h1,h2), .varsity-heading {
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: .015em;
+  text-transform: uppercase;
+  line-height: 1.12;
+}
+h1.font-v2-heading { font-size: clamp(1.75rem, 4vw, 2.25rem); }
+:is(.font-v2-heading,.font-v2-body,.uppercase)[class*="tracking-[0."] {
+  letter-spacing: .075em;
+}
+.font-v2-heading.text-v2-xs { font-size: .875rem; }
+.bg-v2-surface-800 { background-color: var(--soft); }
+:where(.bg-v2-accent-600,.bg-v2-accent-700,.bg-v2-accent-800,.bg-v2-accent-900,
+       .bg-v2-success-600,.bg-v2-success-700,.bg-v2-danger-600,.bg-v2-danger-700,
+       .bg-v2-info-600,.bg-v2-info-700,.bg-v2-info-800) {
+  --ink-rgb: 255 255 255;
+  --body-rgb: 248 248 248;
+  --muted-rgb: 235 235 235;
+}
+html:not(.theme-dark) :is(.text-v2-warn-500,.text-v2-warn-600) { color: #8a4d03; }
+html:not(.theme-dark) .text-v2-success-600 { color: #086749; }
+html:not(.theme-dark) .text-v2-info-500 { color: #2259a3; }
+html:not(.theme-dark) .text-v2-danger-500 { color: #b31a34; }
+.varsity-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--varsity-solid);
+  color: #fff;
+  padding: 1.25rem;
+  border-radius: 5px;
+}
+.varsity-banner::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -20% -28px -20% 15%;
+  background: url(/assets/dragon.png) no-repeat right center / auto 135%;
+  opacity: .15;
+  filter: grayscale(1) brightness(2);
+  pointer-events: none;
+}
+@media (max-width: 767px) {
+  input:not([type="checkbox"],[type="radio"],[type="range"]), textarea, select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-glow, .pr-trophy-bounce, .pr-shimmer { animation: none; }
+}
+
+/* Shared header and athlete shortcuts */
+.varsity-nav {
+  background: #191b1e;
+  color: #fff;
+  position: relative;
+  z-index: 50;
+  border-bottom: 3px solid var(--varsity-solid);
+}
+.varsity-top,.varsity-primary,.varsity-brand,.varsity-actions,.varsity-actions button {
+  display: flex;
+  align-items: center;
+}
+.varsity-top {
+  max-width: 74rem;
+  height: 61px;
+  padding-inline: 1rem;
+  margin-inline: auto;
+  gap: 12px;
+}
+.varsity-brand {
+  font: 1.35rem/1 var(--display);
+  text-transform: uppercase;
+  gap: 6px;
+  white-space: nowrap;
+}
+.varsity-brand img { height: 38px; }
+.varsity-status { --muted-rgb: 223 228 235; font-size: 12px; }
+.varsity-primary { margin-left: auto; gap: clamp(12px, 1.7vw, 26px); }
+.varsity-primary a {
+  color: #d2d4d8;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 20px 0 16px;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.varsity-primary a:hover,.varsity-primary a.active { border-color: #ef6570; color: #fff; }
+.varsity-actions { gap: 3px; }
+.varsity-actions button {
+  gap: 6px;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+.varsity-actions button:hover,.varsity-actions button[aria-expanded="true"] { background: #35373b; }
+.varsity-actions .coach-entry { background: var(--varsity-solid); }
+.varsity-menu {
+  position: absolute;
+  inset: 100% max(10px, calc((100vw - 72rem) / 2)) auto auto;
+  width: min(385px, calc(100% - 20px));
+  padding: 1rem;
+  display: grid;
+  gap: 14px;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--varsity-solid);
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: 0 10px 24px #10111426;
+}
+.varsity-menu nav { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.varsity-menu nav a {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--paper);
+  border-radius: 4px;
+}
+.varsity-menu nav a:is(.active,:hover) { color: var(--varsity); background: var(--soft); }
+.athlete-dock { display: none; }
+@media screen and (max-width: 767px) {
+  .varsity-top { gap: 4px; height: 57px; padding: 0 10px; justify-content: space-between; }
+  .varsity-brand { font-size: 1.2rem; gap: 3px; }
+  .varsity-status,.varsity-primary { display: none; }
+  .varsity-actions button { padding-inline: 6px; }
+  .athlete-dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 35;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--rule);
+    background: var(--panel);
+    display: flex;
+  }
+  .athlete-dock a {
+    flex: 1;
+    min-height: 61px;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 2px;
+    font-size: .8125rem;
+    font-weight: 600;
+    color: var(--muted);
+    border-top: 3px solid transparent;
+  }
+  .athlete-dock a.active { color: var(--varsity); border-color: var(--varsity); }
+  .app-shell:has(.athlete-dock) { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 365px) {
+  .coach-entry span { display: none; }
+}
+@media (min-width: 768px) and (max-width: 920px) {
+  .varsity-status { display: none; }
+}
+
+.training-page { max-width: 38rem; margin-inline: auto; padding: 1.25rem 1rem 2rem; overflow-wrap: anywhere; }
+.training-page :is(h1,h2) { font: 400 1.35rem/1.12 var(--display); text-transform: uppercase; letter-spacing: .015em; }
+.training-page h1 { font-size: clamp(1.85rem, 5vw, 2.3rem); }
+.training-page .label-sm { font-size: .75rem; font-weight: 700; color: var(--muted); letter-spacing: .09em; text-transform: uppercase; }
+.training-page .list-row { width: 100%; min-height: 53px; padding: .65rem 0; display: flex; gap: .7rem; align-items: center; border-bottom: 1px solid var(--rule); font-weight: 600; text-align: left; }
+.training-page .tick { width: 23px; height: 23px; border: 1px solid var(--muted); border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; }
+.training-page button[aria-pressed=true] .tick { background: #166044; border-color: #166044; color: white; }
+.accessory-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 3px; gap: 2px; border-radius: 5px; border: 1px solid var(--rule); }
+.accessory-tabs button,.accessory-sets button { min-height: 44px; font-size: 1rem; border-radius: 4px; font-weight: 600; }
+.accessory-tabs button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.accessory-sets { display: grid; grid-template-columns: repeat(auto-fit,minmax(max(44px,18%),1fr)); margin-top: .55rem; gap: .4rem; }
+.accessory-sets button { border: 1px solid var(--rule); }
+.accessory-sets button[aria-pressed=true] { background: var(--varsity-solid); border-color: var(--varsity-solid); color: white; }
