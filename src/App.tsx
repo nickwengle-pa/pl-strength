@@ -46,7 +46,7 @@ const SeasonV2 = lazy(screens["/season"]);
 const Guide = lazy(() => import("./routes/Guide"));
 
 // App version - keep in sync with public/sw.js CACHE_NAME
-export const APP_VERSION = "3.3.0";
+export const APP_VERSION = "3.3.1";
 
 function RouteLoader() {
   return (

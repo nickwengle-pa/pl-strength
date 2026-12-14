@@ -1,4 +1,4 @@
-const CACHE_NAME = "pl-strength-v3.3.0";
+const CACHE_NAME = "pl-strength-v3.3.1";
 const PRECACHE_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 // Broadcast channel for communicating with the app
@@ -63,6 +63,22 @@ const handleNetworkRequest = async (request) => {
       if (cached) return cached;
       return cache.match("/");
     }
+  }
+
+  // A missing bundle can receive the SPA's HTML fallback during a rollout.
+  // Never cache it as JS or CSS. Retry once under a versioned URL.
+  if (url.pathname.startsWith("/assets/") && /\.(js|css)$/.test(url.pathname)) {
+    const valid = (response) => response?.ok &&
+      !response.headers.get("content-type")?.includes("text/html");
+    const saved = await cache.match(request);
+    if (valid(saved)) return saved;
+    let response = await fetch(request);
+    if (!valid(response)) {
+      url.searchParams.set("release", CACHE_NAME);
+      response = await fetch(url, { cache: "no-store" });
+    }
+    if (valid(response)) await cache.put(request, response.clone()).catch(() => {});
+    return response;
   }
 
   // For other assets, use stale-while-revalidate

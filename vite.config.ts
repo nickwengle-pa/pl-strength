@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   server: { port: 5173 },
   build: {
+    // Keep fingerprinted application bundles separate from public/assets.
+    assetsDir: "assets/app",
     sourcemap: false,
     rollupOptions: {
       output: {
