@@ -18,6 +18,7 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { resolveHandles, toMillis } from "./client";
+import { createReadCache } from "./readCache";
 import { normalizeTeam, type Team } from "./teams";
 
 // ---- Attendance sheets ----
@@ -911,8 +912,11 @@ const assertAttendanceSeason = (
   }
 };
 
+const sheetReads = createReadCache<DocumentSnapshot>();
+
 export async function loadAttendanceSheet(
-  team: Team
+  team: Team,
+  options?: { fresh?: boolean }
 ): Promise<AttendanceSheet> {
   const handles = resolveHandles();
   const database = handles?.db;
@@ -922,7 +926,8 @@ export async function loadAttendanceSheet(
 
   try {
     const ref = attendanceDocRef(database, team);
-    const snap = await getDoc(ref);
+    if (options?.fresh) sheetReads.invalidate(team);
+    const snap = await sheetReads.read(handles.auth?.currentUser, team, () => getDoc(ref));
     if (!snap.exists()) {
       const fallback = readAttendanceLocal(team) ?? defaultAttendanceSheet(team);
       return fallback;
@@ -1021,6 +1026,7 @@ export async function saveAttendanceSheet(
     const ref = attendanceDocRef(database, sheet.team);
     try {
       await setDoc(ref, payload, { merge: true });
+      sheetReads.invalidate(sheet.team);
     } catch (err) {
       if ((err as { code?: unknown } | null)?.code === "permission-denied") {
         let storedSeasonId: string | null | undefined;

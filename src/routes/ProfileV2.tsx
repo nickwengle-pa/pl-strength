@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   TEAM_DEFINITIONS,
   defaultEquipment,
-  ensureAnon,
   isInactiveOnTeam,
   loadProfileRemote,
   saveProfile,
@@ -13,21 +12,27 @@ import {
 import OnboardingWizard from "../components/OnboardingWizard";
 import { AllLiftsProgressCharts } from "../components/LiftProgressChart";
 import { useToast } from "../context/ToastContext";
+import { useAuth } from "../lib/auth";
 
 export default function ProfileV2() {
+  const { user } = useAuth();
+  return user ? <ProfileForm key={user.uid} uid={user.uid} /> : null;
+}
+
+function ProfileForm({ uid }: { uid: string }) {
   const showToast = useToast();
   const [p, setP] = useState<ProfileModel | null>(null);
-  const [uid, setUid] = useState<string>("");
+  const [loadError, setLoadError] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [lastSaved, setLastSaved] = useState<number | null>(null);
 
   useEffect(() => {
-    (async () => {
-      const u = await ensureAnon();
-      setUid(u);
-      const existing = await loadProfileRemote(u);
+    if (loadError) return;
+    let active = true;
+    void loadProfileRemote(uid).then((existing) => {
+      if (!active) return;
       const profile = existing || {
-        uid: u,
+        uid,
         firstName: "",
         lastName: "",
         unit: "lb",
@@ -43,8 +48,9 @@ export default function ProfileV2() {
       if (!hasTM && !hasSkippedOnboarding) {
         setShowOnboarding(true);
       }
-    })();
-  }, []);
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [uid, loadError]);
 
   const update = (patch: Partial<ProfileModel>) =>
     setP(prev => ({ ...(prev as ProfileModel), ...(patch as any) }));
@@ -77,6 +83,12 @@ export default function ProfileV2() {
     localStorage.setItem("pl-onboarding-skipped", "true");
   };
 
+  if (loadError) return (
+    <div role="alert" className="p-6 text-v2-ink-100">
+      Could not load your profile.
+      <button type="button" className="ml-3 underline" onClick={() => setLoadError(false)}>Try again</button>
+    </div>
+  );
   if (!p) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-v2-surface-950">

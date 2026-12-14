@@ -47,6 +47,8 @@ import {
   type SeasonProgress,
 } from "../lib/season";
 import { ConfirmModal } from "../components/ConfirmModal";
+import SeasonPlayerDialog from "../components/SeasonPlayerDialog";
+import { archivedAttendance, archiveWindow } from "../lib/archiveHistory";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -119,6 +121,8 @@ const STEP_LABEL: Record<SeasonProgress["step"], string> = {
 // ---------------------------------------------------------------------------
 
 function ArchiveView({ archiveId, onClose }: { archiveId: string; onClose: () => void }) {
+  const { seasons } = useSeasons();
+  const [playerId, setPlayerId] = useState<string | null>(null);
   const [archive, setArchive] = useState<SeasonArchive | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
 
@@ -142,7 +146,9 @@ function ArchiveView({ archiveId, onClose }: { archiveId: string; onClose: () =>
     };
   }, [archiveId]);
 
-  const grid = useMemo(() => sheetToGrid(archive?.sheet), [archive]);
+  const range = useMemo(() => archive ? archiveWindow(archive, seasons.teams[archive.team]) : null, [archive, seasons]);
+  const grid = useMemo(() => archive ? archivedAttendance(archive, range) : sheetToGrid(null), [archive, range]);
+  const player = grid.rows.find((row) => row.id === playerId);
 
   const download = () => {
     if (!archive) return;
@@ -167,8 +173,7 @@ function ArchiveView({ archiveId, onClose }: { archiveId: string; onClose: () =>
           </h2>
           {archive && (
             <p className="font-v2-body text-xs text-v2-ink-400">
-              {grid.rows.length} athletes, {grid.dates.length} lift days. This is a saved copy and
-              cannot be changed.
+              {grid.rows.length} athletes, {grid.dates.length} lift days. Select a name to view attendance and lift inputs.
             </p>
           )}
         </div>
@@ -213,8 +218,11 @@ function ArchiveView({ archiveId, onClose }: { archiveId: string; onClose: () =>
               <tbody>
                 {grid.rows.map((row) => (
                   <tr key={row.id} className="border-t border-v2-surface-800">
-                    <td className="sticky left-0 whitespace-nowrap bg-v2-surface-900 px-2 py-1.5 text-v2-ink-50">
-                      {row.name}
+                    <td className="sticky left-0 whitespace-nowrap bg-v2-surface-900 px-2 text-v2-ink-50">
+                      <button type="button" className="min-h-touch w-full text-left font-semibold underline decoration-v2-ink-500 underline-offset-4 hover:text-v2-accent-300"
+                        aria-haspopup="dialog" onClick={() => setPlayerId(row.id)}>
+                        {row.name}
+                      </button>
                     </td>
                     <td className="px-2 py-1.5">{row.grade}</td>
                     <td className="px-2 py-1.5 text-right font-v2-mono tabular-nums">
@@ -238,6 +246,10 @@ function ArchiveView({ archiveId, onClose }: { archiveId: string; onClose: () =>
               </tbody>
             </table>
           </div>
+        )}
+        {archive && player && (
+          <SeasonPlayerDialog key={player.id} archive={archive} row={player} dates={grid.dates}
+            range={range} onClose={() => setPlayerId(null)} />
         )}
       </div>
     </Card>
@@ -899,7 +911,7 @@ export default function SeasonV2() {
           </p>
         </header>
 
-        {archiveId && <ArchiveView archiveId={archiveId} onClose={() => openArchive(null)} />}
+        {archiveId && coach && <ArchiveView key={archiveId} archiveId={archiveId} onClose={() => openArchive(null)} />}
 
         {wizardDefinition && user && (
           <StartWizard

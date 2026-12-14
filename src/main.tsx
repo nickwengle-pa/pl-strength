@@ -69,36 +69,6 @@ window.addEventListener("unhandledrejection", (event) => {
   }
 });
 
-// Version key for localStorage
-const VERSION_KEY = 'pl-strength-app-version';
-
-// Check if this is a new version and clear caches if needed
-const checkAndClearCacheOnVersionChange = async () => {
-  const storedVersion = localStorage.getItem(VERSION_KEY);
-  if (storedVersion !== APP_VERSION) {
-    console.log(`Version changed from ${storedVersion} to ${APP_VERSION}, clearing caches...`);
-    // Clear all caches
-    if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map(key => caches.delete(key)));
-    }
-    // Unregister service workers
-    if ('serviceWorker' in navigator) {
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map(r => r.unregister()));
-    }
-    // Store new version
-    localStorage.setItem(VERSION_KEY, APP_VERSION);
-    // Reload to get fresh content
-    if (storedVersion !== null) {
-      window.location.reload();
-      return true;
-    }
-    localStorage.setItem(VERSION_KEY, APP_VERSION);
-  }
-  return false;
-};
-
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -125,59 +95,28 @@ syncLocalSessionsToFirebase().then((count) => {
 // Register SW only in production; purge in dev to prevent CSS/JS from being served stale.
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
-    // Set up BroadcastChannel listener early, before SW registration
-    const broadcast = new BroadcastChannel('sw-updates');
-    broadcast.addEventListener('message', (event) => {
-      if (event.data?.type === 'SW_UPDATED') {
-        console.log('Service worker updated via broadcast');
+    // Navigation is network-first and Vite fingerprints the JS and CSS.
+    // A tab already running this build doesn't need a second page load.
+    const broadcast = new BroadcastChannel("sw-updates");
+    broadcast.addEventListener("message", ({ data }) => {
+      if (data?.type === "SW_UPDATED" && data.version !== `pl-strength-v${APP_VERSION}`) {
         showUpdatePrompt();
       }
     });
 
-    // Check for version changes first
-    checkAndClearCacheOnVersionChange().then((reloaded) => {
-      if (reloaded) return; // Page is reloading, don't register SW yet
-
-      window.addEventListener('load', async () => {
-        try {
-          const registration = await navigator.serviceWorker.register('/sw.js');
-
-          // Check if there's already a waiting service worker
-          if (registration.waiting) {
-            console.log('Service worker already waiting');
-            showUpdatePrompt();
-          }
-
-          // Check for updates periodically (every 60 seconds)
-          setInterval(() => {
-            registration.update();
-          }, 60000);
-
-          // Listen for new service worker
-          registration.addEventListener('updatefound', () => {
-            const newWorker = registration.installing;
-            if (!newWorker) return;
-
-            newWorker.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                // New content is available, show update prompt
-                console.log('New service worker installed');
-                showUpdatePrompt();
-              }
-            });
-          });
-
-          // Also handle controllerchange - when new SW takes over
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            // Don't reload automatically, but could show a subtle notification
-            console.log('New service worker activated');
-          });
-
-        } catch (e) {
-          console.warn('SW registration failed', e);
-        }
-      });
-    });
+    const register = async () => {
+      try {
+        const registration = await navigator.serviceWorker.register("/sw.js");
+        // sw.js takes control immediately and broadcasts its version on activation.
+        setInterval(() => {
+          if (!document.hidden && navigator.onLine) void registration.update().catch(() => {});
+        }, 60000);
+      } catch (err) {
+        console.warn("SW registration failed", err);
+      }
+    };
+    if (document.readyState === "complete") void register();
+    else window.addEventListener("load", register, { once: true });
   } else {
     navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister()));
     caches?.keys?.().then(keys => keys.forEach(k => caches.delete(k)));

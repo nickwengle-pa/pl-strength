@@ -6,28 +6,47 @@ import { useAuth } from "./lib/auth";
 import { ActiveAthleteProvider } from "./context/ActiveAthleteContext";
 import { ToastProvider } from "./context/ToastContext";
 
-const HomeV2 = lazy(() => import("./routes/HomeV2"));
-const SessionV2 = lazy(() => import("./routes/SessionV2"));
-const RosterV2 = lazy(() => import("./routes/RosterV2"));
+// Start downloading the next screen on link focus or pointer contact.
+// This loads only code. Data reads still start inside the authorized page.
+const screens = {
+  "/": () => import("./routes/HomeV2"),
+  "/session": () => import("./routes/SessionV2"),
+  "/roster": () => import("./routes/RosterV2"),
+  "/attendance": () => import("./routes/AttendanceV2"),
+  "/progress": () => import("./routes/ProgressV2"),
+  "/profile": () => import("./routes/ProfileV2"),
+  "/season": () => import("./routes/SeasonV2"),
+  "/program-outline": () => import("./routes/ProgramOutlineV2"),
+};
+
+function prepareScreen(event: React.SyntheticEvent) {
+  if (!(event.target instanceof Element)) return;
+  const path = event.target.closest("a")?.hash.slice(1).split("?")[0];
+  if (path?.startsWith("/")) void screens[path as keyof typeof screens]?.().catch(() => undefined);
+}
+
+const HomeV2 = lazy(screens["/"]);
+const SessionV2 = lazy(screens["/session"]);
+const RosterV2 = lazy(screens["/roster"]);
 const CalculatorV2 = lazy(() => import("./routes/CalculatorV2"));
 const SummaryV2 = lazy(() => import("./routes/SummaryV2"));
-const ProgressV2 = lazy(() => import("./routes/ProgressV2"));
+const ProgressV2 = lazy(screens["/progress"]);
 const SheetsV2 = lazy(() => import("./routes/SheetsV2"));
 const AdminV2 = lazy(() => import("./routes/AdminV2"));
-const ProfileV2 = lazy(() => import("./routes/ProfileV2"));
+const ProfileV2 = lazy(screens["/profile"]);
 const ExercisesV2 = lazy(() => import("./routes/ExercisesV2"));
-const ProgramOutlineV2 = lazy(() => import("./routes/ProgramOutlineV2"));
-const AttendanceV2 = lazy(() => import("./routes/AttendanceV2"));
+const ProgramOutlineV2 = lazy(screens["/program-outline"]);
+const AttendanceV2 = lazy(screens["/attendance"]);
 const SignInV2 = lazy(() => import("./routes/SignInV2"));
 const WelcomeV2 = lazy(() => import("./routes/WelcomeV2"));
 const TurfV2 = lazy(() => import("./routes/TurfV2"));
 const AccessoryV2 = lazy(() => import("./routes/AccessoryV2"));
 const FootballSimulatorV2 = lazy(() => import("./routes/FootballSimulatorV2"));
-const SeasonV2 = lazy(() => import("./routes/SeasonV2"));
+const SeasonV2 = lazy(screens["/season"]);
 const Guide = lazy(() => import("./routes/Guide"));
 
 // App version - keep in sync with public/sw.js CACHE_NAME
-export const APP_VERSION = "3.2.0";
+export const APP_VERSION = "3.3.0";
 
 function RouteLoader() {
   return (
@@ -86,8 +105,9 @@ export default function App() {
 
   return (
     <ToastProvider>
-      <ActiveAthleteProvider>
-        <div className="app-shell min-h-full flex flex-col">
+      <ActiveAthleteProvider key={user.uid}>
+        <div className="app-shell min-h-full flex flex-col"
+          onPointerOver={prepareScreen} onFocusCapture={prepareScreen}>
           <div className="print:hidden">
             <NavV2 />
             <ActiveAthleteBanner />

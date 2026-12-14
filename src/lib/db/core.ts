@@ -29,12 +29,14 @@ import {
   onSnapshot,
   type DocumentReference,
   type DocumentSnapshot,
+  type QuerySnapshot,
   type Firestore,
   type Timestamp,
 } from "firebase/firestore";
 import { getSecondaryAuth, type FirebaseHandles } from "../firebase";
 import { saveProfile as saveProfileLocal } from "../storage";
 import { ATTENDANCE_CHECKINS_COLLECTION } from "./attendance";
+import { createReadCache } from "./readCache";
 import {
   AUTH_DELETE_QUEUE_COLLECTION,
   fb,
@@ -974,13 +976,24 @@ function normalizeProfileData(data: Record<string, any>, targetUid: string): Pro
   };
 }
 
+// Share overlapping reads, but never serve an old training max or access code.
+const profileReads = createReadCache<DocumentSnapshot>();
+const rosterReads = createReadCache<QuerySnapshot>();
+
+function invalidateProfile(uid: string) {
+  profileReads.invalidate(uid);
+  rosterReads.clear();
+}
+
 export async function loadProfileRemote(uid?: string): Promise<Profile | null> {
   const targetUid = uid ?? await getUid();
   if (!targetUid) return null;
   const handles = resolveHandles();
   const database = handles?.db;
   if (!database) return null;
-  const snap = await getDoc(profRef(database, targetUid));
+  const snap = await profileReads.read(handles.auth?.currentUser, targetUid, () =>
+    getDoc(profRef(database, targetUid))
+  );
   if (!snap.exists()) return null;
   const profile = normalizeProfileData(snap.data() || {}, targetUid);
   if (handles?.auth?.currentUser?.uid === targetUid) {
@@ -1147,6 +1160,7 @@ export async function saveProfile(
   } else {
     await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
   }
+  invalidateProfile(p.uid);
   if (!options?.skipLocal) {
     saveProfileLocal({
       ...normalizedProfile,
@@ -1192,6 +1206,7 @@ export async function calculateTMSuggestions(uid: string): Promise<{
   
   const activeTeam =
     typeof window !== "undefined" ? normalizeTeam(getStoredTeamSelection()) : profile.team;
+  invalidateSessionReads(uid);
   const sessions = await fetchAthleteSessions(uid, 12, activeTeam ?? profile.team);
   const week3Sessions = sessions.filter(s => s.week === 3);
   
@@ -1656,6 +1671,7 @@ export async function setAthleteTeamInactive(
   await updateDoc(profRef(database, uid), {
     [`inactiveTeams.${normalizedTeam}`]: entry,
   });
+  invalidateProfile(uid);
 }
 
 // listRoster via collectionGroup("profile")
@@ -1696,69 +1712,67 @@ export async function listRoster(options?: {
   }
   
   
-  const cg = collectionGroup(database, "profile");
-  const snap = await getDocs(cg);
+  // Both collections are readable by staff. These roles only classify rows.
+  // Authorization still comes from the signed-in user's custom claims.
+  const viewer = handles.auth?.currentUser;
+  const [snap, roleDocs] = await Promise.all([
+    rosterReads.read(viewer, "profiles", () => getDocs(collectionGroup(database, "profile"))),
+    rosterReads.read(viewer, "roles", () => getDocs(collection(database, "roles"))),
+  ]);
+  const rolesByUid = new Map(roleDocs.docs.map((row) => [row.id, normalizeRoles(row.data())]));
 
-  const rows = await Promise.all(
-    snap.docs.map(async (docSnap) => {
-      const data = docSnap.data();
-      const parts = docSnap.ref.path.split("/");
-      const uid = parts[1] || data.uid;
-      let roles: string[] = [];
-      try {
-        const roleSnap = await getDoc(roleRef(database, uid));
-        roles = roleSnap.exists() ? normalizeRoles(roleSnap.data()) : [];
-      } catch (err) {
-        console.warn(`Failed to load roles for ${uid}`, err);
-      }
+  const rows = snap.docs.map((docSnap) => {
+    const data = docSnap.data();
+    const parts = docSnap.ref.path.split("/");
+    const uid = parts[1] || data.uid;
+    const roles = rolesByUid.get(uid) ?? [];
 
-      const storedTeam = normalizeTeam(data.team);
-      const storedAnchor = normalizeTeam(data.teamAnchor ?? data.team);
-      const storedTeamData = normalizeTeamTrainingMap(data.teamData);
-      const storedScopes = mergeTeamScopes(
-        sanitizeTeamScopeArray(data.teamScopes),
-        storedAnchor,
-        storedTeam,
-        Object.keys(storedTeamData)
-          .map((entry) => normalizeTeam(entry))
-          .filter((entry): entry is Team => Boolean(entry))
-      );
-      const inactiveTeams = normalizeInactiveTeams(data.inactiveTeams);
-      const hasInactive = Object.keys(inactiveTeams).length > 0;
-      const active = applyTeamStatus(
-        {
-          team: storedTeam,
-          teamAnchor: storedAnchor,
-          teamScopes: storedScopes,
-          teamData: storedTeamData,
-        },
-        inactiveTeams,
-        { forRoster: true }
-      );
-      // Staff are never hidden: only athletes are rolled into a season.
-      const onNoTeam = hasInactive && active.teamScopes.length === 0 && roles.length === 0;
-      if (onNoTeam && !options?.includeInactive) return null;
-      const activeAnchor = hasInactive
-        ? active.teamAnchor ?? active.team ?? active.teamScopes[0]
-        : storedAnchor ?? storedTeam;
-      const row: RosterEntry = {
-        uid,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        unit: data.unit as Unit,
-        createdAt: toMillis(data.createdAt) || undefined,
-        updatedAt: toMillis(data.updatedAt) || undefined,
-        updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : null,
-        team: activeAnchor ?? storedAnchor ?? storedTeam,
-        teamAnchor: activeAnchor ?? storedAnchor ?? storedTeam,
-        teamScopes: active.teamScopes,
-        accessCode: data.accessCode ?? null,
-        roles,
-        ...(hasInactive && options?.includeInactive ? { inactiveTeams } : {}),
-      };
-      return row;
-    })
-  );
+    const storedTeam = normalizeTeam(data.team);
+    const storedAnchor = normalizeTeam(data.teamAnchor ?? data.team);
+    const storedTeamData = normalizeTeamTrainingMap(data.teamData);
+    const storedScopes = mergeTeamScopes(
+      sanitizeTeamScopeArray(data.teamScopes),
+      storedAnchor,
+      storedTeam,
+      Object.keys(storedTeamData)
+        .map((entry) => normalizeTeam(entry))
+        .filter((entry): entry is Team => Boolean(entry))
+    );
+    const inactiveTeams = normalizeInactiveTeams(data.inactiveTeams);
+    const hasInactive = Object.keys(inactiveTeams).length > 0;
+    const active = applyTeamStatus(
+      {
+        team: storedTeam,
+        teamAnchor: storedAnchor,
+        teamScopes: storedScopes,
+        teamData: storedTeamData,
+      },
+      inactiveTeams,
+      { forRoster: true }
+    );
+    // Staff are never hidden: only athletes are rolled into a season.
+    const onNoTeam = hasInactive && active.teamScopes.length === 0 && roles.length === 0;
+    if (onNoTeam && !options?.includeInactive) return null;
+    const activeAnchor = hasInactive
+      ? active.teamAnchor ?? active.team ?? active.teamScopes[0]
+      : storedAnchor ?? storedTeam;
+    const row: RosterEntry = {
+      uid,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      unit: data.unit as Unit,
+      createdAt: toMillis(data.createdAt) || undefined,
+      updatedAt: toMillis(data.updatedAt) || undefined,
+      updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : null,
+      team: activeAnchor ?? storedAnchor ?? storedTeam,
+      teamAnchor: activeAnchor ?? storedAnchor ?? storedTeam,
+      teamScopes: active.teamScopes,
+      accessCode: data.accessCode ?? null,
+      roles,
+      ...(hasInactive && options?.includeInactive ? { inactiveTeams } : {}),
+    };
+    return row;
+  });
 
   return rows.filter((row): row is RosterEntry => row !== null);
 }
@@ -1913,6 +1927,9 @@ export async function isAdmin(): Promise<boolean> {
 }
 
 export function resetRoleCache() {
+  profileReads.clear();
+  rosterReads.clear();
+  sessionReads.clear();
   clearRoleCache();
   rolePromise = null;
 }
@@ -2174,7 +2191,7 @@ const normalizeSetList = (value: any): SessionSet[] => {
   });
 };
 
-const normalizeSession = (
+export const normalizeSession = (
   raw: any,
   overrides: Partial<SessionRecord> = {}
 ): SessionRecord => {
@@ -2201,6 +2218,23 @@ const normalizeSession = (
     team: resolvedTeam,
   };
 };
+
+// The three lift charts use the same time-ordered window. Fetch and normalize
+// it once, then filter independently for the caller's team(s) and lift.
+const sessionReads = createReadCache<SessionRecord[]>();
+
+function invalidateSessionReads(uid: string) {
+  sessionReads.invalidatePrefix(`${uid}/`);
+}
+
+function readSessionWindow(database: Firestore, uid: string, count: number, ttlMs = 0) {
+  const viewer = resolveHandles()?.auth?.currentUser;
+  return sessionReads.read(viewer, `${uid}/${count}`, async () => {
+    const col = collection(database, "athletes", uid, "sessions");
+    const snap = await getDocs(query(col, orderBy("createdAt", "desc"), limit(count)));
+    return snap.docs.map((row) => normalizeSession(row.data(), { id: row.id, uid, source: "remote" }));
+  }, ttlMs);
+}
 
 export async function saveSession(
   payload: SessionPayload,
@@ -2232,6 +2266,7 @@ export async function saveSession(
       ...basePayload,
       createdAt: serverTimestamp(),
     });
+    invalidateSessionReads(targetUid);
     return { source: "remote" };
   }
 
@@ -2255,6 +2290,7 @@ export async function saveSession(
     ...basePayload,
     createdAt: serverTimestamp(),
   });
+  invalidateSessionReads(uid);
 
   return { source: "remote" };
 }
@@ -2295,6 +2331,7 @@ export async function saveRemaxEvent(
     if (!database) return;
     const col = collection(database, "athletes", targetUid, "sessions");
     await addDoc(col, payload);
+    invalidateSessionReads(targetUid);
     return;
   }
 
@@ -2311,6 +2348,7 @@ export async function saveRemaxEvent(
 
   const col = collection(database, "athletes", uid, "sessions");
   await addDoc(col, payload);
+  invalidateSessionReads(uid);
 }
 
 // One team, or several for "All time" views (see historyTeams).
@@ -2349,25 +2387,17 @@ export async function recentSessions(
   const handles = resolveHandles();
   const database = handles?.db;
   const teamFilter = toTeamFilter(team);
+  // Only the chart window survives a completed read. Same-day checks,
+  // personal records and workout progression always ask for current data.
+  const readLift = async (db: Firestore, uid: string) => {
+    const rows = await readSessionWindow(db, uid, Math.max(count * 3, 25), count === 50 ? 15_000 : 0);
+    return rows.filter((row) => row.lift === lift && inTeamFilter(row.team, teamFilter));
+  };
 
   if (targetUid) {
     if (!database) return [];
     try {
-      const col = collection(database, "athletes", targetUid, "sessions");
-      const fetchLimit = Math.max(count * 3, 25);
-      const snap = await getDocs(
-        query(col, orderBy("createdAt", "desc"), limit(fetchLimit))
-      );
-      const remote = snap.docs
-        .map((docSnap) =>
-          normalizeSession(docSnap.data(), {
-            id: docSnap.id,
-            uid: targetUid,
-            source: "remote",
-          })
-        )
-        .filter((s) => s.lift === lift)
-        .filter((s) => inTeamFilter(s.team, teamFilter));
+      const remote = await readLift(database, targetUid);
       return remote.slice(0, count);
     } catch (err) {
       console.warn("recentSessions coach query failed", err);
@@ -2396,21 +2426,7 @@ export async function recentSessions(
   }
 
   try {
-    const col = collection(database, "athletes", uid, "sessions");
-    const fetchLimit = Math.max(count * 3, 25);
-    const snap = await getDocs(
-      query(col, orderBy("createdAt", "desc"), limit(fetchLimit))
-    );
-    const remote = snap.docs
-      .map((docSnap) =>
-        normalizeSession(docSnap.data(), {
-          id: docSnap.id,
-          uid,
-          source: "remote",
-        })
-      )
-      .filter((s) => s.lift === lift)
-      .filter((s) => inTeamFilter(s.team, teamFilter));
+    const remote = await readLift(database, uid);
 
     const combined = [...remote, ...localSorted];
     combined.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -2630,6 +2646,8 @@ export async function deleteAthlete(uid: string): Promise<DeleteAthleteResult> {
 
   try {
     await deleteDoc(profRef(database, uid));
+    invalidateProfile(uid);
+    invalidateSessionReads(uid);
   } catch (err) {
     console.warn("Failed to delete athlete profile", err);
     throw err;
@@ -2695,19 +2713,9 @@ export async function fetchAthleteSessions(
   if (!database) return [];
   const teamFilter = toTeamFilter(team);
   try {
-    const col = collection(database, "athletes", uid, "sessions");
-    const snap = await getDocs(
-      query(col, orderBy("createdAt", "desc"), limit(Math.max(count, 1)))
-    );
-    return snap.docs
-      .map((docSnap) =>
-        normalizeSession(docSnap.data(), {
-          id: docSnap.id,
-          uid,
-          source: "remote",
-        })
-      )
-      .filter((session) => inTeamFilter(session.team, teamFilter));
+    // Home and roster share one short-lived activity summary per athlete.
+    const rows = await readSessionWindow(database, uid, Math.max(count, 1), count === 12 || count === 150 ? 15_000 : 0);
+    return rows.filter((session) => inTeamFilter(session.team, teamFilter));
   } catch (err) {
     return [];
   }
@@ -2803,6 +2811,7 @@ export async function updateSession(
     ...updates,
     updatedAt: serverTimestamp(),
   });
+  invalidateSessionReads(uid);
 }
 
 export async function deleteSession(uid: string, sessionId: string): Promise<void> {
@@ -2811,6 +2820,7 @@ export async function deleteSession(uid: string, sessionId: string): Promise<voi
   if (!database) throw new Error("Firebase is required to delete sessions.");
   const ref = doc(database, "athletes", uid, "sessions", sessionId);
   await deleteDoc(ref);
+  invalidateSessionReads(uid);
 }
 
 // ---- Real-time Session Subscriptions ----
@@ -2891,9 +2901,19 @@ export function subscribeToTeamSessions(
     limit(maxCount)
   );
 
+  let initial = true;
   return onSnapshot(
     q,
     (snapshot) => {
+      // The initial feed is historical. Subsequent changes also invalidate
+      // summaries when a different device recorded the workout.
+      if (!initial) {
+        for (const change of snapshot.docChanges()) {
+          const uid = change.doc.ref.parent.parent?.id;
+          if (uid) invalidateSessionReads(uid);
+        }
+      }
+      initial = false;
       const sessions = snapshot.docs
         .map((docSnap) => {
           // Extract athlete UID from the document path: athletes/{uid}/sessions/{sessionId}
@@ -2997,6 +3017,7 @@ export async function syncLocalSessionsToFirebase(): Promise<number> {
         syncedFrom: "local",
         originalCreatedAt: createdAt,
       });
+      invalidateSessionReads(uid);
       synced++;
     } catch (err) {
       console.warn("Failed to sync local session:", err);

@@ -110,7 +110,7 @@ const attendanceViewKey = () => isMobileDevice() || (typeof window !== "undefine
 export default function AttendanceV2() {
   const { loading: authLoading, isCoach } = useActiveAthlete();
   const [removeAthleteConfirm, setRemoveAthleteConfirm] = useState<{ team: Team; athleteId: string; name: string } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [readyTeams, setReadyTeams] = useState<Partial<Record<Team, boolean>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const { seasons, ready: seasonsReady } = useSeasons();
   const seenSeasonRef = useRef<Partial<Record<Team, string | null>>>({});
@@ -127,6 +127,7 @@ export default function AttendanceV2() {
     buildTeamMap(() => null)
   );
   const [selectedTeam, setSelectedTeam] = useState<Team>(() => getStoredTeamSelection() || DEFAULT_TEAM);
+  const loading = isCoach && !readyTeams[selectedTeam];
   const [flash, setFlash] = useState<string | null>(null);
   const [formDraft, setFormDraft] = useState<{
     firstName: string;
@@ -259,59 +260,31 @@ export default function AttendanceV2() {
   }, []);
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!isCoach) {
-      setLoading(false);
-      return;
-    }
+    if (authLoading || !isCoach) return;
     let active = true;
-    setLoading(true);
+    setReadyTeams({});
     setLoadError(null);
-    (async () => {
-      try {
-        const targets = visibleTeams.length > 0 ? visibleTeams : FALLBACK_TEAMS;
-        const entries = await Promise.all(
-          targets.map(async (team) => {
-            const sheet = await loadAttendanceSheet(team);
-            return [team, sheet] as const;
-          })
-        );
+    // Related teams can finish independently. A late sheet must never
+    // replace edits made on the team that was ready first.
+    for (const team of visibleTeams) {
+      loadAttendanceSheet(team).then((sheet) => {
         if (!active) return;
-        setSheets((prev) => {
-          const next = { ...prev };
-          entries.forEach(([team, sheet]) => {
-            next[team] = sheet;
-          });
-          return next;
-        });
-        setDirty((prev) => {
-          const next = { ...prev };
-          targets.forEach((team) => {
-            next[team] = false;
-          });
-          return next;
-        });
-        setTeamErrors((prev) => {
-          const next = { ...prev };
-          targets.forEach((team) => {
-            next[team] = null;
-          });
-          return next;
-        });
-      } catch (err: any) {
-        if (!active) return;
-        const message = err?.message ?? "Could Not Load Attendance Sheets.";
-        setLoadError(message);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
+        setSheets((prev) => ({ ...prev, [team]: sheet }));
+        setDirty((prev) => ({ ...prev, [team]: false }));
+        setTeamErrors((prev) => ({ ...prev, [team]: null }));
+        setReadyTeams((prev) => ({ ...prev, [team]: true }));
+      }).catch(() => {
+        if (active) setLoadError(`Could not load ${formatTeamLabel(team)}. Reopen Attendance to retry.`);
+      });
+    }
     return () => { active = false; };
   }, [authLoading, isCoach, visibleTeams]);
 
-  // Load last workout dates for all athletes (single batch query)
+  // Roll call does not display the last-workout column. Avoid scanning
+  // the team's entire workout history when taking attendance on a phone.
   useEffect(() => {
-    if (authLoading || !isCoach) return;
+    setLastWorkoutDates({});
+    if (authLoading || !isCoach || !showTeamTable || loading) return;
     let active = true;
     (async () => {
       try {
@@ -322,7 +295,7 @@ export default function AttendanceV2() {
       }
     })();
     return () => { active = false; };
-  }, [authLoading, isCoach, selectedTeam]);
+  }, [authLoading, isCoach, selectedTeam, showTeamTable, loading]);
 
   useEffect(() => {
     setFormDraft((prev) => ({
@@ -362,7 +335,10 @@ export default function AttendanceV2() {
     } catch {}
   }, [showTeamTable, viewKey]);
 
-  const selectedSheet = normalizeRuntimeSheet(sheets[selectedTeam], selectedTeam);
+  const selectedSheet = useMemo(
+    () => normalizeRuntimeSheet(sheets[selectedTeam], selectedTeam),
+    [sheets, selectedTeam]
+  );
   const selectedError = teamErrors[selectedTeam];
   const selectedDirty = dirty[selectedTeam];
   const selectedSaving = saving[selectedTeam];
@@ -448,7 +424,7 @@ export default function AttendanceV2() {
   }, [selectedTeam, reviewDate]);
 
   useEffect(() => {
-    if (authLoading || !isCoach || !reviewDate) {
+    if (authLoading || loading || !isCoach || !reviewDate) {
       setReviewCheckins([]);
       setLoadingReviewCheckins(false);
       return;
@@ -526,7 +502,7 @@ export default function AttendanceV2() {
       active = false;
       unsubscribe();
     };
-  }, [authLoading, isCoach, selectedTeam, reviewDate, reviewCheckinsKey]);
+  }, [authLoading, loading, isCoach, selectedTeam, reviewDate, reviewCheckinsKey]);
 
   useEffect(() => {
     if (reportSourceDates.length === 0) {
@@ -773,8 +749,8 @@ export default function AttendanceV2() {
           bVal = b.grade ? parseInt(b.grade) : 9999;
           break;
         case 'lastWorkout':
-          aVal = lastWorkoutDates[a.id] || 0;
-          bVal = lastWorkoutDates[b.id] || 0;
+          aVal = lastWorkoutDates[a.uid || a.id] || 0;
+          bVal = lastWorkoutDates[b.uid || b.id] || 0;
           break;
       }
 
@@ -875,7 +851,7 @@ export default function AttendanceV2() {
   // Drop this device's copy of a team's sheet and show the stored one.
   const reloadTeamSheet = async (team: Team) => {
     clearToggleSaveTimer(team);
-    const fresh = await loadAttendanceSheet(team);
+    const fresh = await loadAttendanceSheet(team, { fresh: true });
     setSheets((prev) => {
       const next = { ...prev, [team]: fresh };
       sheetsRef.current = next;
@@ -933,7 +909,7 @@ export default function AttendanceV2() {
       await saveAttendanceSheet(sheetToPersist, {
         requireRemote: true,
       });
-      const fresh = await loadAttendanceSheet(team);
+      const fresh = await loadAttendanceSheet(team, { fresh: true });
       setSheets((prev) => {
         const next = {
           ...prev,
@@ -1588,6 +1564,7 @@ export default function AttendanceV2() {
     const height = formDraft.height.trim();
     const weight = formDraft.weight.trim();
     const level = formDraft.level;
+    if (!readyTeams[level]) return;
     if (!first && !last) {
       handleSetError(level, "Enter At Least A First Or Last Name.");
       return;
@@ -2329,7 +2306,7 @@ export default function AttendanceV2() {
 
   const refreshTeamAfterReview = async (team: Team) => {
     const [freshSheet, freshCheckins] = await Promise.all([
-      loadAttendanceSheet(team),
+      loadAttendanceSheet(team, { fresh: true }),
       reviewDate ? listAttendanceCheckinsForDate(team, reviewDate) : Promise.resolve([]),
     ]);
     const hydratedSheet = applyPendingCheckinsToSheet(freshSheet, team, freshCheckins);
@@ -2471,7 +2448,7 @@ export default function AttendanceV2() {
       <div className="min-h-screen bg-v2-surface-950 text-v2-ink-50 font-v2-body">
         <div className="container py-10">
           <div className="rounded-v2-md border border-v2-surface-800 bg-v2-surface-900 px-6 py-8 text-center text-v2-sm text-v2-ink-300 shadow-v2-elev-1 font-v2-mono tabular-nums uppercase tracking-[0.18em]">
-            Loading Attendance…
+            {loadError || "Loading Attendance…"}
           </div>
         </div>
       </div>
@@ -2645,7 +2622,7 @@ export default function AttendanceV2() {
                 }
               >
                 {visibleTeams.map((team) => (
-                  <option key={team} value={team}>
+                  <option key={team} value={team} disabled={!readyTeams[team]}>
                     {formatTeamLabel(team)}
                   </option>
                 ))}
@@ -3594,7 +3571,7 @@ export default function AttendanceV2() {
                     </td>
                     <td className="px-3 py-2 text-xs">
                       {(() => {
-                        const { text, isRecent } = formatLastWorkout(lastWorkoutDates[athlete.id]);
+                        const { text, isRecent } = formatLastWorkout(lastWorkoutDates[athlete.uid || athlete.id]);
                         return (
                           <span className={isRecent ? "font-semibold text-v2-success-300" : "text-v2-ink-400"}>
                             {text}
@@ -4183,9 +4160,10 @@ export default function AttendanceV2() {
           </p>
           <div className="flex items-center gap-3">
             <label className="btn btn-secondary cursor-pointer">
-              📄 Choose CSV File
+              {visibleTeams.every((team) => readyTeams[team]) ? "Choose CSV File" : "Waiting for team sheets…"}
               <input
                 type="file"
+                disabled={!visibleTeams.every((team) => readyTeams[team])}
                 accept=".csv,.txt"
                 onChange={handleCSVImport}
                 className="hidden"

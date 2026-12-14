@@ -108,6 +108,7 @@ export default function RosterV2() {
   const [detailProfile, setDetailProfile] = useState<Profile | null>(null);
   const [detailSessions, setDetailSessions] = useState<SessionRecord[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [historyPending, setHistoryPending] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [tmDraft, setTmDraft] = useState<Record<LiftKey, string>>(() => emptyTmDraft());
@@ -115,7 +116,7 @@ export default function RosterV2() {
     emptyLiftWeekDraft()
   );
   const [tmSaving, setTmSaving] = useState<LiftKey | null>(null);
-  const [detailAttendance, setDetailAttendance] = useState<{ present: number; total: number; dates: { date: string; present: boolean }[] } | null>(null);
+  const [detailAttendance, setDetailAttendance] = useState<{ present: number; total: number; dates: { date: string; present: boolean }[] } | null>();
   const [attendanceView, setAttendanceView] = useState<"chips" | "calendar">("chips");
   const [exportingReport, setExportingReport] = useState(false);
   const [detailNarrative, setDetailNarrative] = useState<AthleteReportNarrative | null | undefined>(
@@ -166,8 +167,14 @@ export default function RosterV2() {
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [showAthleteTableOnMobile, setShowAthleteTableOnMobile] = useState(false);
   const currentUid = fb.auth?.currentUser?.uid ?? null;
-  const [activityMap, setActivityMap] = useState<Record<string, { lastWorkout?: number; weekCount: number }>>({});
-  const [loadingActivity, setLoadingActivity] = useState(false);
+  const [workoutDates, setWorkoutDates] = useState<Record<string, { lastWorkout?: number }>>({});
+  const invalidateWorkoutDate = (uid: string) => {
+    setWorkoutDates((prev) => {
+      const next = { ...prev };
+      delete next[uid];
+      return next;
+    });
+  };
   const isMobileLayout = device.isMobile || (device.isTouch && !device.isDesktop);
   const useMobileAthleteCards = isMobileLayout && !showAthleteTableOnMobile;
   const coachTeamFilter = !isAdminUser ? coachTeam ?? null : null;
@@ -363,53 +370,23 @@ export default function RosterV2() {
     setLogSessionDraft({ lift: "bench", week: 1, cycle: 1, amrapWeight: "", amrapReps: "" });
   }, [selectedUid]);
 
-  // Load activity data for athletes
-  useEffect(() => {
-    if (rows.length === 0) return;
-
-    const athleteUids = rows
-      .filter(r => !r.roles?.includes('coach') && !r.roles?.includes('admin'))
-      .map(r => r.uid);
-
-    if (athleteUids.length === 0) return;
-
-    let active = true;
-    setLoadingActivity(true);
-
-    (async () => {
-      const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-      const activity: Record<string, { lastWorkout?: number; weekCount: number }> = {};
-
-      await Promise.all(
-        athleteUids.map(async (uid) => {
-          try {
-            const sessions = await fetchAthleteSessions(
-              uid,
-              12,
-              activeTeamSelection || undefined
-            );
-            const recentSessions = sessions.filter(s => (s.createdAt || 0) >= oneWeekAgo);
-            const lastWorkout = sessions.length > 0
-              ? Math.max(...sessions.map(s => s.createdAt || 0))
-              : undefined;
-            activity[uid] = { lastWorkout, weekCount: recentSessions.length };
-          } catch (err) {
-            activity[uid] = { weekCount: 0 };
-          }
-        })
-      );
-
-      if (active) {
-        setActivityMap(activity);
-        setLoadingActivity(false);
-      }
-    })();
-
-    return () => { active = false; };
-  }, [rows, activeTeamSelection]);
-
-  // Real-time subscription to team sessions for live activity updates
   const [liveSessionFeed, setLiveSessionFeed] = useState<Array<SessionRecord & { athleteId: string }>>([]);
+
+  useEffect(() => {
+    setWorkoutDates({});
+    setLiveSessionFeed([]);
+  }, [activeTeamSelection]);
+
+  // A late history response must not overwrite a more recent live workout.
+  const activityMap = useMemo(() => {
+    const next = { ...workoutDates };
+    for (const { athleteId, createdAt } of liveSessionFeed) {
+      if (createdAt && createdAt > (next[athleteId]?.lastWorkout ?? 0)) {
+        next[athleteId] = { lastWorkout: createdAt };
+      }
+    }
+    return next;
+  }, [workoutDates, liveSessionFeed]);
 
   useEffect(() => {
     if (!isCoach && !isAdminUser) {
@@ -420,35 +397,11 @@ export default function RosterV2() {
     if (!team) return;
 
     // Subscribe to last 24 hours of team sessions
-    const unsubscribe = subscribeToTeamSessions(
+    return subscribeToTeamSessions(
       team,
-      (sessions) => {
-        setLiveSessionFeed(sessions);
-
-        // Update activity map with new sessions
-        const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        setActivityMap((prev) => {
-          const next = { ...prev };
-          sessions.forEach((session) => {
-            const uid = session.athleteId;
-            const createdAt = session.createdAt || 0;
-            const existing = next[uid] || { weekCount: 0 };
-
-            // Update last workout if this is more recent
-            if (!existing.lastWorkout || createdAt > existing.lastWorkout) {
-              next[uid] = {
-                ...existing,
-                lastWorkout: createdAt,
-              };
-            }
-          });
-          return next;
-        });
-      },
+      setLiveSessionFeed,
       { count: 100, since: Date.now() - 24 * 60 * 60 * 1000 }
     );
-
-    return unsubscribe;
   }, [activeTeamSelection, isCoach, isAdminUser]);
 
   useEffect(() => {
@@ -829,6 +782,7 @@ export default function RosterV2() {
     setSessionDeleting(session.id);
     try {
       await deleteSession(detailProfile.uid, session.id);
+      invalidateWorkoutDate(detailProfile.uid);
       setDetailSessions((prev) => prev.filter((entry) => entry.id !== session.id));
       setFlash({ kind: "success", text: "Session Deleted." });
       if (editingSessionId === session.id) {
@@ -950,6 +904,7 @@ export default function RosterV2() {
         },
         detailProfile.uid
       );
+      invalidateWorkoutDate(detailProfile.uid);
       const refreshed = await fetchAthleteSessions(
         detailProfile.uid,
         500,
@@ -1149,7 +1104,7 @@ export default function RosterV2() {
     return rows;
   }, [coachRows, coachTeamFilter, isAdminUser, adminCoachFilter, coachLevelFilter]);
 
-  const filteredAthleteRows = useMemo(() => {
+  const matchingAthleteRows = useMemo(() => {
     let rows = athleteRows;
 
     // Apply search filter
@@ -1191,7 +1146,27 @@ export default function RosterV2() {
       rows = rows.filter((row) => getRowTeams(row).includes(adminAthleteFilter));
     }
 
-    // Apply sorting
+    return rows;
+  }, [athleteRows, showInactive, coachTeamFilter, isAdminUser, adminAthleteFilter, coachLevelFilter, searchQuery, teamFilter]);
+
+  // Home uses the same 12-session window, including legacy lifts without a team.
+  useEffect(() => {
+    if (rosterView !== "Athletes") return;
+    const missing = matchingAthleteRows.filter(({ uid }) => !workoutDates[uid]);
+    if (!missing.length) return;
+    let active = true;
+    const dates = { ...workoutDates };
+    void Promise.all(missing.map(async ({ uid }) => {
+      const sessions = await fetchAthleteSessions(uid, 12, activeTeamSelection || undefined).catch(() => []);
+      dates[uid] = { lastWorkout: Math.max(0, ...sessions.map((s) => s.createdAt ?? 0)) || undefined };
+    })).then(() => {
+      if (active) setWorkoutDates(dates);
+    });
+    return () => { active = false; };
+  }, [matchingAthleteRows, rosterView, activeTeamSelection, workoutDates]);
+
+  const filteredAthleteRows = useMemo(() => {
+    let rows = matchingAthleteRows;
     if (sortField) {
       rows = [...rows].sort((a, b) => {
         if (sortField === "lastWorkout") {
@@ -1232,7 +1207,7 @@ export default function RosterV2() {
     }
 
     return rows;
-  }, [athleteRows, showInactive, coachTeamFilter, isAdminUser, adminAthleteFilter, coachLevelFilter, searchQuery, teamFilter, sortField, sortDirection, activityMap]);
+  }, [matchingAthleteRows, sortField, sortDirection, activityMap]);
 
   const latestSessionDateKey = useMemo(() => {
     let latestWorkout = 0;
@@ -1246,8 +1221,8 @@ export default function RosterV2() {
   }, [filteredAthleteRows, activityMap]);
 
   const selectedRow = useMemo(
-    () => filteredAthleteRows.find((row) => row.uid === selectedUid) ?? null,
-    [filteredAthleteRows, selectedUid]
+    () => matchingAthleteRows.find((row) => row.uid === selectedUid) ?? null,
+    [matchingAthleteRows, selectedUid]
   );
 
   const handleSelectAthlete = useCallback(
@@ -1269,21 +1244,9 @@ export default function RosterV2() {
   );
 
   useEffect(() => {
-    if (
-      selectedUid &&
-      !filteredAthleteRows.some((row) => row.uid === selectedUid)
-    ) {
+    if (!selectedUid || !selectedRow) {
       setSelectedUid(null);
-      setDetailProfile(null);
-      setDetailSessions([]);
-      setDetailError(null);
       setDetailLoading(false);
-      setDetailModalOpen(false);
-    }
-  }, [filteredAthleteRows, selectedUid]);
-
-  useEffect(() => {
-    if (!selectedUid) {
       setDetailProfile(null);
       setDetailSessions([]);
       setDetailError(null);
@@ -1295,20 +1258,29 @@ export default function RosterV2() {
     let active = true;
     setDetailLoading(true);
     setDetailError(null);
+    setDetailProfile(null);
+    setDetailAttendance(undefined);
+    setDetailSessions([]);
+    setHistoryPending(true);
     (async () => {
       try {
-        const [profile, sessions] = await Promise.all([
-          loadProfileRemote(selectedUid),
-          // A graduate's history is the lifts they logged for the team(s)
-          // they were on, whichever team the coach has selected now.
-          fetchAthleteSessions(
-            selectedUid,
-            500,
-            showInactive && selectedRow && goneTeamsOf(selectedRow).length
-              ? goneTeamsOf(selectedRow)
-              : activeTeamSelection || undefined
-          ),
-        ]);
+        const pendingSheet = activeTeamSelection
+          ? loadAttendanceSheet(activeTeamSelection).catch(() => null)
+          : null;
+        // Profile and attendance can be used while the longer history loads.
+        // Keep graduate queries scoped to the teams they actually lifted for.
+        void fetchAthleteSessions(
+          selectedUid,
+          500,
+          showInactive && goneTeamsOf(selectedRow).length
+            ? goneTeamsOf(selectedRow)
+            : activeTeamSelection || undefined
+        ).then((sessions) => {
+          if (!active) return;
+          setDetailSessions(sessions);
+          setHistoryPending(false);
+        });
+        const profile = await loadProfileRemote(selectedUid);
         if (!active) return;
         const resolvedProfile: Profile = profile
           ? profile
@@ -1332,13 +1304,19 @@ export default function RosterV2() {
             unit: resolvedProfile.unit,
           });
         }
-        setDetailSessions(sessions);
+        setDetailLoading(false);
 
-        // Load attendance breakdown
+        // Allow editing while the attendance panel and report finish loading.
         const team = activeTeamSelection || resolvedProfile.team;
-        if (team) {
+        if (!team) {
+          setDetailAttendance(null);
+        } else {
           try {
-            const sheet = await loadAttendanceSheet(team);
+            const sheet = await (pendingSheet ?? loadAttendanceSheet(team));
+            if (!sheet) {
+              if (active) setDetailAttendance(null);
+              return;
+            }
             const athlete = sheet.athletes.find((a) => a.uid === selectedUid);
             if (athlete && active) {
               const records = sheet.records[athlete.id] ?? {};
@@ -1358,14 +1336,13 @@ export default function RosterV2() {
         setDetailError(err?.message ?? "Could not load athlete data.");
         setDetailProfile(null);
         setDetailSessions([]);
-      } finally {
-        if (active) setDetailLoading(false);
+        setDetailLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [filteredAthleteRows, isCoach, selectedRow, selectedUid, setActiveAthlete, activeTeamSelection, showInactive]);
+  }, [isCoach, selectedRow, selectedUid, setActiveAthlete, activeTeamSelection, showInactive]);
 
 
   const detailDisplayTeam: Team | undefined = (() => {
@@ -1380,8 +1357,9 @@ export default function RosterV2() {
     return (activeTeamSelection || detailProfile?.team || undefined) as Team | undefined;
   })();
 
+  const reportReady = !detailLoading && !historyPending && detailProfile?.uid === selectedUid && detailAttendance !== undefined;
   const handleExportAthleteReport = async () => {
-    if (!detailProfile || exportingReport) return;
+    if (!detailProfile || !reportReady || exportingReport) return;
     const team = detailDisplayTeam;
     const noteKey = detailSinceMs != null && detailSeason ? detailSeason.seasonId : "all";
     setExportingReport(true);
@@ -1512,7 +1490,7 @@ export default function RosterV2() {
                 ...(isCoach ? [{ id: "report" as const, label: "Report Card" }] : []),
                 {
                   id: "sessions" as const,
-                  label: `Sessions (${shownDetailSessions.length})`,
+                  label: historyPending ? "Sessions (…)" : `Sessions (${shownDetailSessions.length})`,
                 },
               ] as const
             ).map((tab) => {
@@ -1534,6 +1512,9 @@ export default function RosterV2() {
             })}
           </div>
 
+          {historyPending && detailTab !== "overview" && (
+            <p className="mt-4" role="status">Loading workout history…</p>
+          )}
           {detailTab === "overview" && (
             <>
               <section className="mt-4">
@@ -1547,7 +1528,7 @@ export default function RosterV2() {
                         <th className="py-2 text-left font-semibold">{summary.label}</th>
                         <td className="py-2 font-bold text-v2-accent-300">{tm ? formatWeight(tm) + " " + detailProfile.unit : "—"}</td>
                         <td>
-                          {summary.bestEst
+                          {historyPending ? "…" : summary.bestEst
                             ? `${formatWeight(
                                 roundToPlate(
                                   summary.bestEst.value,
@@ -1793,6 +1774,7 @@ export default function RosterV2() {
           )}
 
           {/* Attendance Breakdown */}
+          {detailAttendance === undefined && <p role="status">Loading attendance…</p>}
           {detailAttendance && (
             <div className="rounded-v2-md border border-v2-success-600/40 bg-v2-surface-900 p-4 mt-4">
               <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
@@ -1928,7 +1910,7 @@ export default function RosterV2() {
             </>
           )}
 
-          {detailTab === "lifts" && (
+          {!historyPending && detailTab === "lifts" && (
             <div className="space-y-4 mt-4">
           {isCoach && (
             <div className="rounded-v2-md border border-v2-info-600/40 bg-v2-surface-900 p-4">
@@ -2159,7 +2141,7 @@ export default function RosterV2() {
             </div>
           </div>
 
-          {isCoach && detailProfile && (
+          {isCoach && detailProfile && detailAttendance !== undefined && (
             <ProgressionAdvisorCard
               profile={detailProfile}
               sessions={detailSessions}
@@ -2171,7 +2153,10 @@ export default function RosterV2() {
             </div>
           )}
 
-          {isCoach && detailProfile && detailTab === "report" && (
+          {!historyPending && isCoach && detailTab === "report" && detailAttendance === undefined && (
+            <p role="status">Loading attendance…</p>
+          )}
+          {!historyPending && isCoach && detailProfile && detailTab === "report" && detailAttendance !== undefined && (
             <div className="space-y-4 mt-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-v2-md border border-v2-surface-800 bg-v2-surface-950/70 px-4 py-3">
                 <div className="space-y-0.5">
@@ -2204,7 +2189,7 @@ export default function RosterV2() {
                     type="button"
                     className={v2BtnPrimaryClass}
                     onClick={handleExportAthleteReport}
-                    disabled={exportingReport}
+                    disabled={!reportReady || exportingReport}
                   >
                     {exportingReport ? "Opening PDF…" : "Print / Export PDF"}
                   </button>
@@ -2223,7 +2208,7 @@ export default function RosterV2() {
             </div>
           )}
 
-          {detailTab === "sessions" && (
+          {!historyPending && detailTab === "sessions" && (
           <div className="space-y-3 mt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <V2SectionLabel>Sessions</V2SectionLabel>
@@ -3044,7 +3029,7 @@ export default function RosterV2() {
                       year: "2-digit",
                     })
                   : "-";
-                const lastWorkoutLabel = loadingActivity
+                const lastWorkoutLabel = !activity
                   ? "..."
                   : activity?.lastWorkout
                   ? new Date(activity.lastWorkout).toLocaleDateString("en-US", {
@@ -3257,7 +3242,7 @@ export default function RosterV2() {
                           )}
                         </td>
                         <td className="px-3 py-2 text-v2-xs text-v2-ink-300 font-v2-mono tabular-nums">
-                          {loadingActivity ? (
+                          {!activity ? (
                             <span className="text-v2-ink-500">...</span>
                           ) : activity?.lastWorkout ? (
                             new Date(activity.lastWorkout).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -3321,7 +3306,7 @@ export default function RosterV2() {
                     type="button"
                     className={v2BtnSmClass}
                     onClick={handleExportAthleteReport}
-                    disabled={exportingReport}
+                    disabled={!reportReady || exportingReport}
                   >
                     {exportingReport ? "..." : "Report"}
                   </button>
@@ -3363,7 +3348,7 @@ export default function RosterV2() {
                       type="button"
                       className={v2BtnSmClass}
                       onClick={handleExportAthleteReport}
-                      disabled={exportingReport}
+                      disabled={!reportReady || exportingReport}
                     >
                       {exportingReport ? "..." : "Report"}
                     </button>

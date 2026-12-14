@@ -1,4 +1,4 @@
-const CACHE_NAME = "pl-strength-v3.2.0";
+const CACHE_NAME = "pl-strength-v3.3.0";
 const PRECACHE_URLS = ["/", "/index.html", "/manifest.webmanifest"];
 
 // Broadcast channel for communicating with the app
@@ -19,7 +19,7 @@ self.addEventListener("activate", (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith("pl-strength-v") && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       );
       // Take control of all clients immediately

@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ensureAnon,
+  fetchAthleteSessions,
   historyTeams,
   isInactiveOnTeam,
   loadProfileRemote,
-  recentSessions,
   saveSession,
   getStoredTeamSelection,
   type Team,
@@ -13,6 +12,7 @@ import {
   type Unit,
 } from "../lib/db";
 import { useActiveAthlete } from "../context/ActiveAthleteContext";
+import { useAuth } from "../lib/auth";
 import { estimate1RM, roundToPlate } from "../lib/tm";
 import { useToast } from "../context/ToastContext";
 import { sinceSeason, useSeasonView } from "../lib/useSeason";
@@ -26,12 +26,19 @@ const roundEstimate = (value: number, unit: Unit): number => {
 };
 
 export default function ProgressV2() {
+  const { user } = useAuth();
+  const { activeAthlete, isCoach, loading } = useActiveAthlete();
+  const uid = isCoach ? activeAthlete?.uid : user?.uid;
+  if (loading) return <p className="p-5 text-v2-ink-400" role="status">Loading progress…</p>;
+  return <PlayerProgress key={uid} uid={uid} />;
+}
+
+function PlayerProgress({ uid }: { uid?: string }) {
   const showToast = useToast();
-  const [uid, setUid] = useState<string>("");
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profile, setProfile] = useState<Profile | null>();
   const [selectedLift, setSelectedLift] = useState<Lift>("bench");
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [history, setHistory] = useState<SessionRecord[] | null>(null);
+  const loading = Boolean(uid) && (history === null || profile === undefined);
   const [showQuickPR, setShowQuickPR] = useState(false);
   const [prWeight, setPrWeight] = useState<string>("");
   const [prReps, setPrReps] = useState<string>("");
@@ -39,7 +46,7 @@ export default function ProgressV2() {
   const [saving, setSaving] = useState(false);
   const [teamSelection, setTeamSelection] = useState<Team | "">(() => getStoredTeamSelection());
 
-  const { activeAthlete, isCoach, loading: coachLoading } = useActiveAthlete();
+  const { activeAthlete, isCoach } = useActiveAthlete();
   const targetUid = isCoach && activeAthlete ? activeAthlete.uid : undefined;
   const activeAthleteName = activeAthlete
     ? [activeAthlete.firstName, activeAthlete.lastName].filter(Boolean).join(" ") || activeAthlete.uid
@@ -56,12 +63,13 @@ export default function ProgressV2() {
   } = useSeasonView(isInactiveOnTeam(profile, sessionTeam) ? null : sessionTeam);
   // "All time" also brings in lifts logged for a team the athlete is no
   // longer on, so nothing they did disappears.
-  const inactiveKey = Object.keys(profile?.inactiveTeams ?? {}).join(",");
-  const sessionTeams = useMemo(
-    () => (seasonView === "all" ? historyTeams(profile, sessionTeam) : sessionTeam),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [seasonView, sessionTeam, inactiveKey]
-  );
+  const sessions = useMemo(() => {
+    if (!history || profile === undefined) return [];
+    const teams = seasonView === "all" ? historyTeams(profile, sessionTeam) : sessionTeam;
+    const allowed = Array.isArray(teams) ? teams : teams ? [teams] : null;
+    return history.filter((s) => s.lift === selectedLift && (!allowed || !s.team || allowed.includes(s.team)))
+      .slice(0, 50).reverse();
+  }, [history, profile, selectedLift, seasonView, sessionTeam]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -80,39 +88,24 @@ export default function ProgressV2() {
   }, []);
 
   useEffect(() => {
-    (async () => {
-      try {
-        if (targetUid) {
-          await ensureAnon();
-          const remote = await loadProfileRemote(targetUid);
-          setUid(targetUid);
-          setProfile(remote || null);
-          return;
-        }
-        const u = await ensureAnon();
-        setUid(u);
-        const remote = await loadProfileRemote(u);
-        setProfile(remote || null);
-      } catch (err) {
-        console.debug("Progress: Could not load profile", err);
-      }
-    })();
-  }, [targetUid, activeAthlete, teamSelection]);
+    if (!uid) return;
+    let active = true;
+    setProfile(undefined);
+    setShowQuickPR(false);
+    loadProfileRemote(uid).then((p) => {
+      if (active) setProfile(p);
+    }).catch(() => { if (active) setProfile(null); });
+    return () => { active = false; };
+  }, [uid, teamSelection]);
 
+  // This is the same 150-entry window previously fetched for every tab.
+  // Start alongside the profile and filter locally on lift or season changes.
   useEffect(() => {
     if (!uid) return;
-    (async () => {
-      setLoading(true);
-      try {
-        const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeams);
-        setSessions(data.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
-      } catch (err) {
-        console.debug("Could not load sessions for progress", err);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [uid, selectedLift, targetUid, sessionTeams]);
+    let active = true;
+    fetchAthleteSessions(uid, 150).then((data) => { if (active) setHistory(data); });
+    return () => { active = false; };
+  }, [uid]);
 
   const unit = (profile?.unit || "lb") as Unit;
   const currentTM = profile?.tm?.[selectedLift] || 0;
@@ -141,6 +134,7 @@ export default function ProgressV2() {
     : 0;
 
   const handleSaveQuickPR = async () => {
+    if (!uid || loading) return;
     const weight = Number(prWeight);
     const reps = Number(prReps);
     if (!weight || weight <= 0) { showToast("Please enter a valid weight.", "warning"); return; }
@@ -164,9 +158,8 @@ export default function ProgressV2() {
         note: prNote.trim() || "Quick PR Entry",
         createdAt: Date.now(),
       };
-      await saveSession(record, targetUid || uid, { requireRemote: true });
-      const data = await recentSessions(selectedLift, 50, targetUid || uid, sessionTeams);
-      setSessions(data.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
+      await saveSession(record, uid, { requireRemote: true });
+      setHistory(await fetchAthleteSessions(uid, 150));
       setPrWeight(""); setPrReps(""); setPrNote("");
       setShowQuickPR(false);
     } catch (err) {
@@ -176,16 +169,6 @@ export default function ProgressV2() {
       setSaving(false);
     }
   };
-
-  if (coachLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-v2-surface-950">
-        <span className="font-v2-heading text-v2-xs text-v2-ink-500 uppercase tracking-[0.2em] animate-pulse">
-          Loading…
-        </span>
-      </div>
-    );
-  }
 
   const fieldCls =
     "bg-v2-surface-900 border border-v2-surface-700 text-v2-ink-50 font-v2-body rounded-v2-sm px-3 py-2 text-v2-base focus:border-v2-accent-500 focus:outline-none transition-colors duration-v2-quick placeholder:text-v2-ink-600 w-full";
@@ -212,6 +195,7 @@ export default function ProgressV2() {
             )}
           </div>
           <button
+            disabled={!uid || loading}
             onClick={() => setShowQuickPR(true)}
             className="min-h-touch px-5 py-2 bg-v2-success-600 hover:bg-v2-success-700 text-v2-ink-50 font-v2-heading text-v2-sm font-bold uppercase tracking-widest rounded-v2-sm transition-colors duration-v2-quick"
           >

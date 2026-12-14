@@ -1,10 +1,5 @@
 import React, { useEffect, useState } from "react";
 import {
-  ensureAnon,
-  isCoach,
-  isAdmin,
-  subscribeToRoleChanges,
-  loadProgramOutline,
   saveProgramOutline,
   subscribeProgramOutline,
   loadProfileRemote,
@@ -14,6 +9,8 @@ import {
 } from "../lib/db";
 import { DEFAULT_LIFT_WEEKS as LIFT_WEEKS, scheduledDay } from "../lib/liftSchedule";
 import { useDevice } from "../lib/device";
+import { useActiveAthlete } from "../context/ActiveAthleteContext";
+import { useAuth } from "../lib/auth";
 
 const TURF_WARMUP = [
   "Jog in place 3-4 minutes",
@@ -475,72 +472,37 @@ function IconChevronDown({ className = "w-4 h-4" }: { className?: string }) {
 
 export default function ProgramOutlineV2() {
   const [loading, setLoading] = useState(true);
-  const [coach, setCoach] = useState(false);
-  const [admin, setAdmin] = useState(false);
+  const { user } = useAuth();
+  const { isAdmin: admin } = useActiveAthlete();
   const [editMode, setEditMode] = useState(false);
   const [outline, setOutline] = useState<ProgramOutlineData>(() => loadStoredOutline());
   const [library, setLibrary] = useState<OutlineLibrary>(() =>
-    mergeLibrary(loadStoredLibrary(), loadStoredOutline())
+    mergeLibrary(loadStoredLibrary(), outline)
   );
   const device = useDevice();
   const [viewMode, setViewMode] = useState<"simple" | "full">(
     device.isMobile || (device.isTouch && !device.isDesktop) ? "simple" : "full"
   );
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profile, setProfile] = useState<Profile | null>();
   const pendingRemoteRef = React.useRef<ProgramOutlineData | null>(null);
   const editModeRef = React.useRef(editMode);
 
-
+  // The live subscription delivers the initial outline. Load preferences
+  // independently so other sections do not wait for a second outline read.
   useEffect(() => {
     let active = true;
-    (async () => {
-      try {
-        await ensureAnon();
-        const [outlineRecord, coachFlag, adminFlag, loadedProfile] = await Promise.all([
-          loadProgramOutline(),
-          isCoach(),
-          isAdmin(),
-          loadProfileRemote(),
-        ]);
-        if (!active) return;
-        const nextOutline = recordToOutline(outlineRecord);
-        setOutline(nextOutline);
-        setLibrary((current) => mergeLibrary(current, nextOutline));
-        setCoach(coachFlag || adminFlag);
-        setAdmin(adminFlag);
-        if (loadedProfile) {
-          setProfile(loadedProfile);
-          // Use outlineViewMode from profile if set, otherwise default to simple for mobile
-          if (loadedProfile.outlineViewMode) {
-            setViewMode(loadedProfile.outlineViewMode);
-          }
-        }
-      } catch (err) {
-        if (!active) return;
-        console.warn("Failed to load coach/admin status", err);
-        setCoach(false);
-        setAdmin(false);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = subscribeToRoleChanges((roles) => {
-      const adminFlag = roles.includes("admin");
-      setAdmin(adminFlag);
-      setCoach(adminFlag || roles.includes("coach"));
-    });
-    return unsubscribe;
-  }, []);
+    void loadProfileRemote(user?.uid).then((loaded) => {
+      if (!active) return;
+      setProfile(loaded);
+      if (loaded?.outlineViewMode) setViewMode(loaded.outlineViewMode);
+    }).catch(() => { if (active) setProfile(null); });
+    return () => { active = false; };
+  }, [user?.uid]);
 
   useEffect(() => {
     const unsubscribe = subscribeProgramOutline((record) => {
       const nextOutline = recordToOutline(record);
+      setLoading(false);
       if (editModeRef.current) {
         pendingRemoteRef.current = nextOutline;
         return;
@@ -661,7 +623,7 @@ export default function ProgramOutlineV2() {
         <button
           key={mode}
           aria-pressed={viewMode === mode}
-          disabled={editMode && mode === "simple"}
+          disabled={profile === undefined || (editMode && mode === "simple")}
           onClick={() => viewMode !== mode && void toggleViewMode()}
           className={"min-h-touch px-3 capitalize rounded-v2-sm disabled:opacity-50 " +
             (viewMode === mode ? "bg-v2-accent-700 text-white" : "text-v2-ink-300")}
@@ -712,7 +674,7 @@ export default function ProgramOutlineV2() {
 
             <div className="flex flex-wrap items-center gap-2">
               {modeSwitch}
-              {admin && viewMode === "full" && (
+              {admin && profile !== undefined && viewMode === "full" && (
                 <button
                   type="button"
                   className={`min-h-touch px-4 rounded-v2-sm font-v2-heading uppercase tracking-[0.15em] text-xs transition-colors duration-v2-quick ${
@@ -754,7 +716,9 @@ export default function ProgramOutlineV2() {
         {simpleView ? (
           <>
             {/* Today's Focus Card */}
-            {todayLift ? (
+            {profile === undefined ? (
+              <p role="status" className="p-4">Loading today’s lift…</p>
+            ) : todayLift ? (
               <div className="varsity-banner">
                 <div className="text-sm font-semibold">{today} · Week {profile?.currentWeek ?? 1}</div>
                 <div className="mt-2 varsity-heading text-4xl">{liftType || todayLift}</div>
@@ -777,7 +741,7 @@ export default function ProgramOutlineV2() {
             )}
 
             {/* Today's Accessories */}
-            {accessories.length > 0 && (
+            {profile !== undefined && accessories.length > 0 && (
               <SectionCard>
                 <div className="p-4 space-y-3">
                   <div className="flex items-center justify-between">

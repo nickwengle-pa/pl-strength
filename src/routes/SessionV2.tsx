@@ -152,56 +152,9 @@ const resolveLiftCycle = (profile: Profile | null, lift: Lift): number => {
 };
 
 export default function SessionV2() {
-  const location = useLocation();
-  const navigate = useNavigate();
   const { user } = useAuth();
-  const showToast = useToast();
-  const [lift, setLift] = useState<Lift>(() => {
-    const state = location.state as { lift?: Lift } | null;
-    return state?.lift || "bench";
-  });
-  const [week, setWeek] = useState<Week>(1);
-  const [cycle, setCycle] = useState<number>(1);
-  const [unit, setUnit] = useState<Unit>("lb");
-  const [tm, setTm] = useState<number | null>(null);
-  const [sessionMode, setSessionMode] = useState<"simple" | "full">("simple");
-  const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
-  const [currentSetIndex, setCurrentSetIndex] = useState(0);
-  const [restTimer, setRestTimer] = useState(0);
-  const [timerActive, setTimerActive] = useState(false);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [liftConfirmed, setLiftConfirmed] = useState(false);
-  const [showWeekAdvancePrompt, setShowWeekAdvancePrompt] = useState(false);
-  const [showPrPopup, setShowPrPopup] = useState(false);
-  const [allEstMaxes, setAllEstMaxes] = useState<Record<Lift, number>>({ squat: 0, bench: 0, deadlift: 0 });
-  const [allPrFlags, setAllPrFlags] = useState<Record<Lift, boolean>>({ squat: false, bench: false, deadlift: false });
-  const [pendingPostSave, setPendingPostSave] = useState<(() => void) | null>(null);
-  const [plateCalcTarget, setPlateCalcTarget] = useState<number | null>(null);
+  const { isCoach, activeAthlete, loading } = useActiveAthlete();
   const [teamSelection, setTeamSelection] = useState<Team | "">(() => getStoredTeamSelection());
-  const autoAdvanceRef = useRef(false);
-  const savingRef = useRef(false);
-
-  const [step, setStep] = useState(5);
-  const [amrapReps, setAmrapReps] = useState<number>(0);
-  const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [history, setHistory] = useState<any[]>([]);
-  const [est, setEst] = useState<number | null>(null);
-  const [prFlag, setPrFlag] = useState<boolean>(false);
-  const [warmOutcomes, setWarmOutcomes] = useState<SetOutcome[]>([]);
-  const [workOutcomes, setWorkOutcomes] = useState<SetOutcome[]>([]);
-  const [existingTodaySession, setExistingTodaySession] = useState<SessionRecord | null>(null);
-  const [aiSheetTab, setAiSheetTab] = useState<SessionAiTab | null>(null);
-  const { activeAthlete, isCoach, loading: coachLoading, notifyProfileChange, version } = useActiveAthlete();
-  const device = useDevice();
-  const isMobileDevice = device.isMobile || (device.isTouch && !device.isDesktop);
-  const targetUid = isCoach && activeAthlete ? activeAthlete.uid : undefined;
-  const activeAthleteName = activeAthlete
-    ? [activeAthlete.firstName, activeAthlete.lastName].filter(Boolean).join(" ") || activeAthlete.uid
-    : "";
-
-  const sessionTeam = (teamSelection || profile?.team || activeAthlete?.team) as Team | undefined;
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const readTeam = () => setTeamSelection(getStoredTeamSelection());
@@ -220,92 +173,104 @@ export default function SessionV2() {
     };
   }, []);
 
+  if (loading) return <p role="status" className="p-6 text-v2-ink-300">Loading workout…</p>;
+  const targetUid = isCoach ? activeAthlete?.uid : undefined;
+  return <Workout key={JSON.stringify([user?.uid, isCoach, targetUid, teamSelection])}
+    targetUid={targetUid} teamSelection={teamSelection} />;
+}
+
+function Workout({ targetUid, teamSelection }: { targetUid?: string; teamSelection: Team | "" }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const showToast = useToast();
+  const [lift, setLift] = useState<Lift>(() => {
+    const state = location.state as { lift?: Lift } | null;
+    return state?.lift || "bench";
+  });
+  const [sessionMode, setSessionMode] = useState<"simple" | "full">("simple");
+  const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
+  const [currentSetIndex, setCurrentSetIndex] = useState(0);
+  const [restTimer, setRestTimer] = useState(0);
+  const [timerActive, setTimerActive] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileStatus, setProfileStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [showWeekAdvancePrompt, setShowWeekAdvancePrompt] = useState(false);
+  const [showPrPopup, setShowPrPopup] = useState(false);
+  const [allEstMaxes, setAllEstMaxes] = useState<Record<Lift, number>>({ squat: 0, bench: 0, deadlift: 0 });
+  const [allPrFlags, setAllPrFlags] = useState<Record<Lift, boolean>>({ squat: false, bench: false, deadlift: false });
+  const [pendingPostSave, setPendingPostSave] = useState<(() => void) | null>(null);
+  const [plateCalcTarget, setPlateCalcTarget] = useState<number | null>(null);
+  const autoAdvanceRef = useRef(false);
+  const savingRef = useRef(false);
+
+  const [amrapReps, setAmrapReps] = useState<number>(0);
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [history, setHistory] = useState<SessionRecord[]>([]);
+  const [est, setEst] = useState<number | null>(null);
+  const [prFlag, setPrFlag] = useState<boolean>(false);
+  const [warmOutcomes, setWarmOutcomes] = useState<SetOutcome[]>([]);
+  const [workOutcomes, setWorkOutcomes] = useState<SetOutcome[]>([]);
+  const [existingTodaySession, setExistingTodaySession] = useState<SessionRecord | null>(null);
+  const [aiSheetTab, setAiSheetTab] = useState<SessionAiTab | null>(null);
+  const { activeAthlete, isCoach, notifyProfileChange, version } = useActiveAthlete();
+  const device = useDevice();
+  const isMobileDevice = device.isMobile || (device.isTouch && !device.isDesktop);
+  const activeAthleteName = activeAthlete
+    ? [activeAthlete.firstName, activeAthlete.lastName].filter(Boolean).join(" ") || activeAthlete.uid
+    : "";
+
+  const sessionTeam = (teamSelection || profile?.team || activeAthlete?.team) as Team | undefined;
+
+  const unit = profile?.unit ?? "lb";
+  const step = unit === "lb" ? 5 : 2.5;
+  const tm = profile?.tm?.[lift] ?? null;
+  const latest = history[history.length - 1];
+  const savedWeek = resolveLiftWeek(profile, lift);
+  const savedCycle = resolveLiftCycle(profile, lift);
+  const completedWeek3 = latest?.week === 3 && savedWeek === 3 && clampCycle(latest.cycle) === savedCycle;
+  const inferProgress = latest && !completedWeek3 && profile?.liftWeeks?.[lift] == null && profile?.liftCycles?.[lift] == null;
+  const week: Week = inferProgress ? latest.week === 1 ? 2 : latest.week === 2 ? 3 : 1 : savedWeek;
+  const cycle = inferProgress ? latest.week === 3 ? nextCycleAfter(latest.cycle) : clampCycle(latest.cycle) : savedCycle;
+
   useEffect(() => {
+    if (profileStatus !== "loading") return;
+    let active = true;
+    const uid = targetUid ?? user?.uid;
+    const load = async () => {
+      let resolved: Profile | null = null;
+      let failed = false;
+      try {
+        if (uid) resolved = await loadProfileRemote(uid);
+      } catch {
+        failed = true;
+      }
+      if (!active) return;
+      if (!resolved && !targetUid) {
+        const local = loadProfileLocal();
+        if (local && uid && local.uid === uid && (!teamSelection || local.team === teamSelection)) resolved = local;
+      }
+      setProfileStatus(failed && !resolved ? "error" : "ready");
+      setProfile(resolved);
+      setSessionMode(resolved?.sessionMode ?? "simple");
+    };
+    void load();
+    return () => { active = false; };
+  }, [targetUid, user?.uid, teamSelection, profileStatus]);
+
+  const changeLift = (next: Lift) => {
+    if (next === lift || saving) return;
+    setLift(next);
+    setHistory([]);
+    setExistingTodaySession(null);
     setShowWeekAdvancePrompt(false);
-    setLiftConfirmed(false);
-  }, [sessionTeam]);
-
-
-  useEffect(() => {
-    (async () => {
-      if (!user) {
-        const local = loadProfileLocal();
-        if (local) {
-          setProfile(local);
-          const nextUnit = (local.unit || "lb") as Unit;
-          setUnit(nextUnit);
-          setStep(nextUnit === "lb" ? 5 : 2.5);
-          const tmForLift = local.tm?.[lift] ?? null;
-          setTm(tmForLift ?? null);
-          if (local.sessionMode) {
-            setSessionMode(local.sessionMode);
-          }
-        } else {
-          setProfile(null);
-          setTm(null);
-        }
-        return;
-      }
-      if (targetUid) {
-        const p = await loadProfileRemote(targetUid);
-        if (p) {
-          setProfile(p);
-          const nextUnit = (p.unit || "lb") as Unit;
-          setUnit(nextUnit);
-          setStep(nextUnit === "lb" ? 5 : 2.5);
-          const tmForLift = p.tm?.[lift] ?? null;
-          setTm(tmForLift ?? null);
-          const nextWeek = resolveLiftWeek(p, lift);
-          const nextCycle = resolveLiftCycle(p, lift);
-          const hasExplicitLiftData =
-            typeof p.liftWeeks?.[lift] === "number" ||
-            typeof p.liftCycles?.[lift] === "number";
-          if (!liftConfirmed || hasExplicitLiftData) {
-            setWeek(nextWeek);
-            setCycle(nextCycle);
-          }
-          if (p.sessionMode) {
-            setSessionMode(p.sessionMode);
-          }
-        } else {
-          setProfile(null);
-          setUnit("lb");
-          setStep(5);
-          setTm(null);
-        }
-      } else {
-        const remote = await loadProfileRemote();
-        const local = loadProfileLocal();
-        const p = remote || local;
-        if (p) {
-          setProfile(p);
-          const nextUnit = (p.unit || "lb") as Unit;
-          setUnit(nextUnit);
-          setStep(nextUnit === "lb" ? 5 : 2.5);
-          const tmForLift = p.tm?.[lift] ?? null;
-          setTm(tmForLift ?? null);
-          const nextWeek = resolveLiftWeek(p, lift);
-          const nextCycle = resolveLiftCycle(p, lift);
-          const hasExplicitLiftData =
-            typeof p.liftWeeks?.[lift] === "number" ||
-            typeof p.liftCycles?.[lift] === "number";
-          if (!liftConfirmed || hasExplicitLiftData) {
-            setWeek(nextWeek);
-            setCycle(nextCycle);
-          }
-          if (p.sessionMode) {
-            setSessionMode(p.sessionMode);
-          }
-        } else {
-          setProfile(null);
-          setTm(null);
-        }
-      }
-      setAmrapReps(0);
-      setNote("");
-      setPrFlag(false);
-    })();
-  }, [lift, targetUid, version, teamSelection, user]);
+    setWarmOutcomes(warm.map(() => ({ status: "", actualReps: "" })));
+    setWorkOutcomes(work.map(() => ({ status: "", actualReps: "" })));
+    setAmrapReps(0);
+    setNote("");
+    setPrFlag(false);
+  };
 
   const warm = useMemo(() => {
     if (!tm) return [];
@@ -349,35 +314,17 @@ export default function SessionV2() {
     setEst(roundToPlate(estimate, unit, step));
   }, [amrapReps, work, tm, lastWorkWeight, unit, step]);
 
+  // With a selected team, history can start alongside the profile. Resolving
+  // the profile, changing display mode or typing reps must not restart it.
+  const canLoadHistory = Boolean(user && (!isCoach || targetUid) && (teamSelection || profileStatus === "ready"));
   useEffect(() => {
-    if (coachLoading) return;
-    if (!user) {
-      setHistory([]);
-      return;
-    }
-    if (isCoach && !targetUid) {
-      setHistory([]);
-      return;
-    }
-    (async () => {
-      const rows = await recentSessions(lift, 12, targetUid, sessionTeam);
-      const chartHistory = [...rows].reverse();
-      setHistory(chartHistory);
-
-      const hasLiftProgress =
-        typeof profile?.liftWeeks?.[lift] === "number" ||
-        typeof profile?.liftCycles?.[lift] === "number";
-      if (!liftConfirmed && rows.length > 0 && !hasLiftProgress) {
-        const lastSession = rows[0];
-        const lastWeek = lastSession.week;
-        const lastCycle = lastSession.cycle ?? 1;
-        const nextWeek: Week = lastWeek === 1 ? 2 : lastWeek === 2 ? 3 : 1;
-        const nextCycle = lastWeek === 3 ? nextCycleAfter(lastCycle) : lastCycle;
-        setWeek(nextWeek);
-        setCycle(clampCycle(nextCycle));
-      }
-    })();
-  }, [lift, targetUid, isCoach, coachLoading, version, liftConfirmed, sessionTeam, profile, user]);
+    if (!canLoadHistory) return;
+    let active = true;
+    void recentSessions(lift, 12, targetUid, sessionTeam).then((rows) => {
+      if (active) setHistory([...rows].reverse());
+    });
+    return () => { active = false; };
+  }, [canLoadHistory, lift, targetUid, sessionTeam, version]);
 
   const setWarmStatus = (index: number, status: "" | "S" | "F") => {
     setWarmOutcomes((prev) => {
@@ -546,8 +493,6 @@ export default function SessionV2() {
           navigate("/");
         });
       } else {
-        const rows = await recentSessions(lift, 12, targetUid, sessionTeam);
-        setHistory(rows.reverse());
         notifyProfileChange();
 
         if (sessionMode === "simple") {
@@ -574,9 +519,6 @@ export default function SessionV2() {
     nextTm?: Profile["tm"]
   ) => {
     const clampedCycle = clampCycle(nextCycle);
-    setWeek(nextWeek);
-    setCycle(clampedCycle);
-    setLiftConfirmed(true);
     if (!profile) return;
     const nextLiftWeeks = { ...(profile.liftWeeks ?? {}) };
     nextLiftWeeks[lift] = nextWeek;
@@ -592,8 +534,6 @@ export default function SessionV2() {
     };
     await saveProfile(updatedProfile, { skipLocal: Boolean(targetUid), requireRemote: true });
     setProfile(updatedProfile);
-    const nextTmValue = updatedProfile.tm?.[lift];
-    setTm(typeof nextTmValue === "number" && Number.isFinite(nextTmValue) ? nextTmValue : null);
     notifyProfileChange();
   };
 
@@ -648,12 +588,7 @@ export default function SessionV2() {
   const maybeAutoAdvanceWeek3 = async () => {
     if (autoAdvanceRef.current) return false;
     if (!profile) return false;
-    const effectiveWeek = resolveLiftWeek(profile, lift);
-    const effectiveCycle = resolveLiftCycle(profile, lift);
-    if (effectiveWeek !== 3) return false;
-    const latest = history[history.length - 1];
-    if (!latest || latest.week !== 3) return false;
-    if (clampCycle(latest.cycle ?? 1) !== effectiveCycle) return false;
+    if (!completedWeek3) return false;
     setShowWeekAdvancePrompt(false);
     await advanceWeek();
     return true;
@@ -661,7 +596,7 @@ export default function SessionV2() {
 
   useEffect(() => {
     void maybeAutoAdvanceWeek3();
-  }, [history, profile, lift, cycle, week]);
+  }, [completedWeek3, profile, lift, cycle, week]);
 
   const estSeries = history
     .map((row) =>
@@ -725,7 +660,7 @@ export default function SessionV2() {
 
   const handleApplyParsedLog = (parsed: { lift?: Lift; amrapReps?: number; note?: string }) => {
     if (parsed.lift && parsed.lift !== lift) {
-      setLift(parsed.lift);
+      changeLift(parsed.lift);
     }
     if (typeof parsed.amrapReps === "number" && Number.isFinite(parsed.amrapReps)) {
       setAmrapReps(Math.max(0, Math.floor(parsed.amrapReps)));
@@ -804,13 +739,15 @@ export default function SessionV2() {
     />
   );
 
-  if (coachLoading) {
+  if (profileStatus === "error") {
     return (
-      <div className="bg-v2-surface-950 min-h-screen flex items-center justify-center">
-        <div className="font-v2-heading uppercase tracking-[0.2em] text-v2-ink-500 animate-pulse text-sm">Loading coach tools...</div>
+      <div role="alert" className="p-6 text-v2-ink-100">
+        Could not load this workout.
+        <button type="button" className="ml-3 underline" onClick={() => setProfileStatus("loading")}>Try again</button>
       </div>
     );
   }
+  if (profileStatus === "loading") return <p role="status" className="p-6 text-v2-ink-300">Loading workout…</p>;
 
   if (sessionMode === "simple" && tm) {
     const currentSet = allSets[currentSetIndex];
@@ -1343,10 +1280,8 @@ export default function SessionV2() {
                   <select
                     className={`w-full min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-900 px-3 ${isMobileDevice ? 'py-2' : 'py-3'} text-base font-bold text-v2-ink-50 shadow-v2-elev-1 focus:border-v2-accent-600 focus:outline-none focus:ring-2 focus:ring-v2-accent-700/40 duration-v2-quick`}
                     value={lift}
-                    onChange={(event) => {
-                      setLift(event.target.value as Lift);
-                      setLiftConfirmed(false);
-                    }}
+                    disabled={saving}
+                    onChange={(event) => changeLift(event.target.value as Lift)}
                   >
                     <option value="bench">Bench Press</option>
                     <option value="squat">Back Squat</option>

@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useActiveAthlete } from "../context/ActiveAthleteContext";
+import { useAuth } from "../lib/auth";
 import {
   fetchAthleteSessions,
-  fetchLastAttendanceCheckinDates,
+  getTeamGroupIds,
   isInactiveOnTeam,
   listRoster,
   loadProfileRemote,
   loadAttendanceSheet,
   subscribeToTeamSessions,
-  ensureAnon,
   getStoredTeamSelection,
   TEAM_DEFINITIONS,
   loadAttendanceTeamStatus,
@@ -24,7 +24,6 @@ import {
   type AttendanceCheckin,
   type AttendanceSheet,
   type SessionRecord,
-  type RosterEntry,
   type Profile,
   type Team,
   type Lift,
@@ -71,18 +70,6 @@ const ABBREVIATIONS = [
   },
 ];
 
-type AthleteActivity = {
-  uid: string;
-  name: string;
-  recentSessions: SessionRecord[];
-  lastWorkout?: number;
-  lastCheckin?: number;
-  lastProfileUpdate?: number;
-  lastActivity?: number;
-  weekCount: number;
-  prCount: number;
-};
-
 type AthleteCheckinViewState = {
   team: Team;
   date: string;
@@ -113,31 +100,9 @@ const formatTimeAgo = (timestamp: number): string => {
 };
 
 export default function HomeV2() {
-  const navigate = useNavigate();
-  const device = useDevice();
-  const { isCoach } = useActiveAthlete();
-  const [athleteActivity, setAthleteActivity] = useState<AthleteActivity[]>([]);
-  const [loadingActivity, setLoadingActivity] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [schedule, setSchedule] = useState<ProgramOutlineRecord["liftWeeks"]>();
-  useEffect(() => {
-    if (!isCoach) return subscribeProgramOutline((record) => setSchedule(record?.liftWeeks));
-  }, [isCoach]);
-  const scheduledLift = getScheduledLift(schedule, profile?.currentWeek);
+  const { isCoach, loading } = useActiveAthlete();
+  const { user } = useAuth();
   const [teamSelection, setTeamSelection] = useState<Team | "">(() => getStoredTeamSelection());
-  const [checkinState, setCheckinState] = useState<AthleteCheckinViewState | null>(null);
-  const [loadingCheckinState, setLoadingCheckinState] = useState(false);
-  const [submittingCheckin, setSubmittingCheckin] = useState(false);
-  const [checkinError, setCheckinError] = useState<string | null>(null);
-  const [selfCheckinStatus, setSelfCheckinStatus] = useState<"idle" | "loading" | "present" | "error">("idle");
-  const [selfCheckinError, setSelfCheckinError] = useState<string | null>(null);
-  const [attendanceSheets, setAttendanceSheets] = useState<AttendanceSheet[]>([]);
-  const [loadingAttendance, setLoadingAttendance] = useState(false);
-  const [liveSessionFeed, setLiveSessionFeed] = useState<Array<SessionRecord & { athleteId: string }>>([]);
-  const [showVideoUpdateGlow, setShowVideoUpdateGlow] = useState(false);
-  const isMobileLayout = device.isMobile || (device.isTouch && !device.isDesktop);
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const readTeam = () => setTeamSelection(getStoredTeamSelection());
@@ -155,13 +120,44 @@ export default function HomeV2() {
       window.removeEventListener("pl-team-change", handleCustom);
     };
   }, []);
+  if (loading || !user) return <p role="status" className="p-5">Loading dashboard…</p>;
+  return <Dashboard key={JSON.stringify([user.uid, isCoach, teamSelection])}
+    uid={user.uid} isCoach={isCoach} teamSelection={teamSelection} />;
+}
+
+function Dashboard({ uid, isCoach, teamSelection }: { uid: string; isCoach: boolean; teamSelection: Team | "" }) {
+  const navigate = useNavigate();
+  const device = useDevice();
+  const [names, setNames] = useState<Map<string, string>>();
+  const [weekly, setWeekly] = useState<{ workouts: number; prs: { athlete: string; session: SessionRecord }[] } | null>();
+  const recentPRs = weekly?.prs ?? [];
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+  const [profile, setProfile] = useState<Profile | null>();
+  const [schedule, setSchedule] = useState<ProgramOutlineRecord["liftWeeks"]>();
+  useEffect(() => {
+    if (!isCoach) return subscribeProgramOutline((record) => setSchedule(record?.liftWeeks));
+  }, [isCoach]);
+  const scheduledLift = getScheduledLift(schedule, profile?.currentWeek);
+  const [checkinState, setCheckinState] = useState<AthleteCheckinViewState | null>(null);
+  const [loadingCheckinState, setLoadingCheckinState] = useState(false);
+  const [submittingCheckin, setSubmittingCheckin] = useState(false);
+  const [checkinError, setCheckinError] = useState<string | null>(null);
+  const [selfCheckinStatus, setSelfCheckinStatus] = useState<"idle" | "loading" | "present" | "error">("idle");
+  const [selfCheckinError, setSelfCheckinError] = useState<string | null>(null);
+  const [attendanceSheets, setAttendanceSheets] = useState<AttendanceSheet[]>([]);
+  const [loadingAttendance, setLoadingAttendance] = useState(isCoach && !!teamSelection);
+  const [liveSessionFeed, setLiveSessionFeed] = useState<Array<SessionRecord & { athleteId: string }>>([]);
+  const [showVideoUpdateGlow, setShowVideoUpdateGlow] = useState(false);
+  const isMobileLayout = device.isMobile || (device.isTouch && !device.isDesktop);
 
   // Load profile and check if onboarding should show (for athletes)
   useEffect(() => {
+    if (isCoach || profile !== undefined) return;
+    let active = true;
     (async () => {
       try {
-        const uid = await ensureAnon();
         const p = await loadProfileRemote(uid);
+        if (!active) return;
         setProfile(p);
 
         // Show onboarding if athlete has no TM set (first-time user)
@@ -173,10 +169,12 @@ export default function HomeV2() {
           }
         }
       } catch (err) {
+        if (active) setProfile(null);
         console.debug('Could not load profile', err);
       }
     })();
-  }, [isCoach, teamSelection]);
+    return () => { active = false; };
+  }, [isCoach, uid, profile]);
 
   useEffect(() => {
     if (isCoach || !profile?.uid) {
@@ -205,16 +203,17 @@ export default function HomeV2() {
 
     (async () => {
       try {
-        const status = await loadAttendanceTeamStatus(resolvedTeam);
+        const [status, existing] = await Promise.all([
+          loadAttendanceTeamStatus(resolvedTeam),
+          loadAthleteAttendanceCheckin(resolvedTeam, today, profile.uid),
+        ]);
         const scheduled = status.dates.includes(today);
         const sessionsForDate = scheduled ? status.sessionsByDate?.[today] ?? [] : [];
         const sessionLocks = scheduled ? status.sessionLocks?.[today] ?? {} : {};
         const nextSession =
           sessionsForDate.find((session) => sessionLocks[session.key] !== true) ?? null;
         const locked = scheduled ? !nextSession : false;
-        const checkin = scheduled
-          ? await loadAthleteAttendanceCheckin(resolvedTeam, today, profile.uid)
-          : null;
+        const checkin = scheduled ? existing : null;
         if (!active) return;
         setCheckinState({
           team: resolvedTeam,
@@ -286,139 +285,45 @@ export default function HomeV2() {
     return () => { active = false; };
   }, [isCoach, profile?.uid, profile?.team, profile?.teamAnchor, teamSelection]);
 
-  // Load athlete activity for coaches
+  const relatedTeams = useMemo(() => teamSelection ? getTeamGroupIds(teamSelection) : [], [teamSelection]);
+
+  // The live feed needs names, but can render before weekly history is ready.
   useEffect(() => {
     if (!isCoach) return;
-
-    (async () => {
-      setLoadingActivity(true);
-      try {
-        const roster = await listRoster();
-        const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-
-        // Get coach's team to filter athletes
-        const coachTeam = teamSelection;
-        const coachTeamDef = coachTeam ? TEAM_DEFINITIONS.find(def => def.id === coachTeam) : null;
-        const relatedTeams = coachTeamDef
-          ? TEAM_DEFINITIONS
-            .filter(
-              (definition) =>
-                definition.sport === coachTeamDef.sport &&
-                definition.program === coachTeamDef.program
-            )
-            .map((definition) => definition.id as Team)
-          : coachTeam
-            ? [coachTeam]
-            : [];
-        const attendanceActivity: Record<string, number> = {};
-        if (relatedTeams.length > 0) {
-          const checkinMaps = await Promise.all(
-            relatedTeams.map((teamId) => fetchLastAttendanceCheckinDates(teamId))
-          );
-          checkinMaps.forEach((map) => {
-            Object.entries(map).forEach(([uid, timestamp]) => {
-              if (!attendanceActivity[uid] || timestamp > attendanceActivity[uid]) {
-                attendanceActivity[uid] = timestamp;
-              }
-            });
-          });
-        }
-
-        const activities = await Promise.all(
-          roster
-            // Athletes are users without coach or admin roles
-            .filter((r: RosterEntry) => !r.roles?.includes('coach') && !r.roles?.includes('admin'))
-            // Filter by coach's sport/program (e.g., football varsity sees all football, not basketball)
-            .filter((r: RosterEntry) => {
-              const rowTeams = r.teamScopes && r.teamScopes.length > 0
-                ? r.teamScopes
-                : r.team
-                  ? [r.team]
-                  : [];
-              if (!coachTeamDef || rowTeams.length === 0) return true; // Show all if no team filter
-              return rowTeams.some((teamId) => {
-                const athleteTeamDef = TEAM_DEFINITIONS.find(def => def.id === teamId);
-                if (!athleteTeamDef) return false;
-                // Match sport and program (allows varsity coach to see both varsity and JH in same sport)
-                return athleteTeamDef.sport === coachTeamDef.sport &&
-                  athleteTeamDef.program === coachTeamDef.program;
-              });
-            })
-            .map(async (athlete: RosterEntry) => {
-              try {
-                const sessions = await fetchAthleteSessions(
-                  athlete.uid,
-                  12,
-                  coachTeam || undefined
-                );
-                const recentSessions = sessions.filter(s => (s.createdAt || 0) >= oneWeekAgo);
-                const prCount = sessions.filter(s => s.pr).length;
-                const lastWorkout = sessions.length > 0 ? Math.max(...sessions.map(s => s.createdAt || 0)) : undefined;
-                const lastCheckin = attendanceActivity[athlete.uid];
-                const lastProfileUpdate =
-                  athlete.updatedBy && athlete.updatedBy !== athlete.uid
-                    ? undefined
-                    : athlete.updatedAt;
-                const lastActivity =
-                  Math.max(lastWorkout ?? 0, lastCheckin ?? 0, lastProfileUpdate ?? 0) || undefined;
-
-                return {
-                  uid: athlete.uid,
-                  name: [athlete.firstName, athlete.lastName].filter(Boolean).join(' ') || athlete.uid,
-                  recentSessions,
-                  lastWorkout,
-                  lastCheckin,
-                  lastProfileUpdate,
-                  lastActivity,
-                  weekCount: recentSessions.length,
-                  prCount,
-                };
-              } catch (err) {
-                console.debug('Could not load sessions for', athlete.uid);
-                const lastCheckin = attendanceActivity[athlete.uid];
-                const lastProfileUpdate =
-                  athlete.updatedBy && athlete.updatedBy !== athlete.uid
-                    ? undefined
-                    : athlete.updatedAt;
-                return {
-                  uid: athlete.uid,
-                  name: [athlete.firstName, athlete.lastName].filter(Boolean).join(' ') || athlete.uid,
-                  recentSessions: [],
-                  lastCheckin,
-                  lastProfileUpdate,
-                  lastActivity: Math.max(lastCheckin ?? 0, lastProfileUpdate ?? 0) || undefined,
-                  weekCount: 0,
-                  prCount: 0,
-                };
-              }
-            })
-        );
-
-        setAthleteActivity(activities);
-      } catch (err) {
-        console.debug('Could not load team activity', err);
-      } finally {
-        setLoadingActivity(false);
+    let active = true;
+    async function loadActivity() {
+      const roster = await listRoster();
+      if (!active) return;
+      const players = new Map<string, string>();
+      for (const row of roster) {
+        if (row.roles?.includes("coach") || row.roles?.includes("admin")) continue;
+        const teams = row.teamScopes?.length ? row.teamScopes : row.team ? [row.team] : [];
+        if (relatedTeams.length && teams.length && !teams.some((t) => relatedTeams.includes(t))) continue;
+        players.set(row.uid, [row.firstName, row.lastName].filter(Boolean).join(" ") || "Athlete");
       }
-    })();
-  }, [isCoach, teamSelection]);
+      setNames(players);
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const prs: { athlete: string; session: SessionRecord }[] = [];
+      let workouts = 0;
+      await Promise.all(Array.from(players, async ([athleteUid, athlete]) => {
+        const sessions = await fetchAthleteSessions(athleteUid, 12, teamSelection || undefined);
+        for (const session of sessions) {
+          if ((session.createdAt ?? 0) < cutoff) continue;
+          workouts++;
+          if (session.pr) prs.push({ athlete, session });
+        }
+      }));
+      if (!active) return;
+      prs.sort((a, b) => (b.session.createdAt ?? 0) - (a.session.createdAt ?? 0));
+      setWeekly({ workouts, prs });
+    }
+    loadActivity().catch(() => { if (active) setWeekly(null); });
+    return () => { active = false; };
+  }, [isCoach, teamSelection, relatedTeams]);
 
   // Load attendance sheets for coach dashboard
   useEffect(() => {
     if (!isCoach) return;
-    const coachTeam = teamSelection;
-    const coachTeamDef = coachTeam ? TEAM_DEFINITIONS.find(def => def.id === coachTeam) : null;
-    const relatedTeams = coachTeamDef
-      ? TEAM_DEFINITIONS
-        .filter(
-          (definition) =>
-            definition.sport === coachTeamDef.sport &&
-            definition.program === coachTeamDef.program
-        )
-        .map((definition) => definition.id as Team)
-      : coachTeam
-        ? [coachTeam]
-        : [];
     if (relatedTeams.length === 0) {
       setAttendanceSheets([]);
       return;
@@ -436,7 +341,7 @@ export default function HomeV2() {
         if (active) setLoadingAttendance(false);
       });
     return () => { active = false; };
-  }, [isCoach, teamSelection]);
+  }, [isCoach, relatedTeams]);
 
   // Real-time subscription to team sessions for live activity feed
   useEffect(() => {
@@ -477,11 +382,6 @@ export default function HomeV2() {
     return unsubscribe;
   }, [isCoach, profile?.uid]);
 
-  const totalWorkouts = athleteActivity.reduce((sum, a) => sum + a.weekCount, 0);
-  const recentPRs = athleteActivity.flatMap(a =>
-    a.recentSessions.filter(s => s.pr).map(s => ({ athlete: a.name, session: s }))
-  ).sort((a, b) => (b.session.createdAt || 0) - (a.session.createdAt || 0));
-
   // Compute attendance stats from sheets
   const attendanceStats = useMemo(() => {
     const now = new Date();
@@ -509,9 +409,16 @@ export default function HomeV2() {
     const athleteOverallAttendance: Record<string, { attended: number; possible: number }> = {};
     const inactiveAthletes: { name: string; daysSince: number }[] = [];
 
+    const thirtyDaysAgo = new Date(now);
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const thirtyDaysAgoStr = formatLocalDateInput(thirtyDaysAgo);
     attendanceSheets.forEach((sheet) => {
       const sheetWeekDates = sheet.dates.filter(d => d >= mondayStr && d <= sundayStr);
       const sheetTodayDates = sheet.dates.filter(d => d === todayStr);
+      const recentDates = sheet.dates.filter(d => d >= thirtyDaysAgoStr);
+      const newestFirst = [...sheet.dates].sort().reverse();
+      const first = newestFirst[newestFirst.length - 1];
+      const startedTwoWeeksAgo = first && now.getTime() - new Date(first + "T12:00:00").getTime() >= 14 * 86400000;
       weekDates = weekDates.concat(sheetWeekDates);
       todayDates = todayDates.concat(sheetTodayDates);
       totalAthletes += sheet.athletes.length;
@@ -547,22 +454,15 @@ export default function HomeV2() {
         athleteWeekAttendance[key].possible += athleteWeekPoss;
 
         // Overall attendance (last 30 days for "needs attention")
-        const thirtyDaysAgo = new Date(now);
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        const thirtyDaysAgoStr = formatLocalDateInput(thirtyDaysAgo);
         let overallAtt = 0;
-        let overallPoss = 0;
-        sheet.dates.forEach(d => {
-          if (d >= thirtyDaysAgoStr) {
-            overallPoss += 1;
-            if (records[d] === true) overallAtt += 1;
-          }
-        });
+        for (const date of recentDates) {
+          if (records[date] === true) overallAtt++;
+        }
         if (!athleteOverallAttendance[key]) {
           athleteOverallAttendance[key] = { attended: 0, possible: 0 };
         }
         athleteOverallAttendance[key].attended += overallAtt;
-        athleteOverallAttendance[key].possible += overallPoss;
+        athleteOverallAttendance[key].possible += recentDates.length;
 
         // Today's present count
         sheetTodayDates.forEach(d => {
@@ -576,8 +476,7 @@ export default function HomeV2() {
         });
 
         // Athletes with no attendance in 14+ days
-        const attendedDates = sheet.dates.filter(d => records[d] === true).sort();
-        const lastAttended = attendedDates.length > 0 ? attendedDates[attendedDates.length - 1] : null;
+        const lastAttended = newestFirst.find(d => records[d] === true);
         if (lastAttended) {
           const lastDate = new Date(`${lastAttended}T12:00:00`);
           const daysSince = Math.floor((now.getTime() - lastDate.getTime()) / (24 * 60 * 60 * 1000));
@@ -587,11 +486,7 @@ export default function HomeV2() {
               inactiveAthletes.push({ name, daysSince });
             }
           }
-        } else if (
-          sheet.dates.length > 0 &&
-          now.getTime() - new Date(`${sheet.dates.slice().sort()[0]}T12:00:00`).getTime() >=
-            14 * 24 * 60 * 60 * 1000
-        ) {
+        } else if (startedTwoWeeksAgo) {
           // Never attended, on a sheet that has been running for two weeks or
           // more. A sheet that just started (a new season) flags nobody yet.
           const name = `${athlete.firstName} ${athlete.lastName}`.trim();
@@ -822,14 +717,12 @@ export default function HomeV2() {
               <button type="button" className="flex min-h-touch items-center gap-3 border border-v2-surface-700 rounded-v2-sm px-4 font-semibold bg-v2-surface-900"
                 onClick={() => navigate("/roster")}>Roster <ChevronRight className="w-4 h-4" /></button>
             </div>
-            {loadingAttendance ? (
-              <p role="status" className="py-6">Loading attendance…</p>
-            ) : (
               <section className="mb-4">
                 <div className="varsity-banner flex flex-wrap items-center gap-4 justify-between">
                   <div>
                     <h2 className="uppercase text-sm font-semibold tracking-wider">Today’s attendance</h2>
-                    {attendanceStats.todayScheduled ? (
+                    {loadingAttendance ? <p className="mt-1 text-xl" role="status">Loading attendance…</p>
+                      : attendanceStats.todayScheduled ? (
                       <>
                         <div className="flex items-baseline gap-2 mt-1">
                           <strong className="text-5xl varsity-heading">{attendanceStats.todayPresent} / {attendanceStats.todayTotal}</strong>
@@ -857,18 +750,13 @@ export default function HomeV2() {
                   </details>
                 )}
               </section>
-            )}
-            {(loadingActivity || loadingAttendance) ? (
-              <p role="status" className="py-6">Loading team activity…</p>
-            ) : (
-              <>
                 <dl className="mb-4 grid grid-cols-6 gap-y-4 border-y border-v2-surface-800 py-4 sm:grid-cols-5">
                   {[
-                    ["Attendance", attendanceStats.weekSessionCount ? `${attendanceStats.weekAttPct}%` : "—", "This week"],
-                    ["Lift days", attendanceStats.weekSessionCount, "This week"],
-                    ["Present", attendanceStats.athletesPresentThisWeek, `Of ${attendanceStats.totalAthletes} this week`],
-                    ["Workouts", totalWorkouts, "Last 7 days"],
-                    ["PRs", recentPRs.length, "Last 7 days"],
+                    ["Attendance", loadingAttendance ? "…" : attendanceStats.weekSessionCount ? `${attendanceStats.weekAttPct}%` : "—", "This week"],
+                    ["Lift days", loadingAttendance ? "…" : attendanceStats.weekSessionCount, "This week"],
+                    ["Present", loadingAttendance ? "…" : attendanceStats.athletesPresentThisWeek, loadingAttendance ? "This week" : `Of ${attendanceStats.totalAthletes} this week`],
+                    ["Workouts", weekly?.workouts ?? (weekly === null ? "—" : "…"), "Last 7 days"],
+                    ["PRs", weekly?.prs.length ?? (weekly === null ? "—" : "…"), "Last 7 days"],
                   ].map(([label, value, range]) => (
                     <div key={label} className="text-center col-span-2 [&:nth-last-child(-n+2)]:col-span-3 sm:!col-span-1">
                       <dt className="text-xs font-bold uppercase tracking-wider text-v2-ink-400">{label}</dt>
@@ -933,10 +821,7 @@ export default function HomeV2() {
                   {isMobileLayout ? (
                     <div className="space-y-1.5">
                       {liveSessionFeed.slice(0, 12).map((session, idx) => {
-                        const athlete = athleteActivity.find(a => a.uid === session.athleteId);
-                        const name = athlete
-                          ? athlete.name
-                          : session.athleteId.slice(0, 8);
+                        const name = names?.get(session.athleteId) ?? (names || weekly === null ? "Athlete" : "Loading…");
                         const timeAgo = session.createdAt
                           ? formatTimeAgo(session.createdAt)
                           : "";
@@ -983,10 +868,7 @@ export default function HomeV2() {
                         </thead>
                         <tbody>
                           {liveSessionFeed.slice(0, 20).map((session, idx) => {
-                            const athlete = athleteActivity.find(a => a.uid === session.athleteId);
-                            const name = athlete
-                              ? athlete.name
-                              : session.athleteId.slice(0, 8);
+                            const name = names?.get(session.athleteId) ?? (names || weekly === null ? "Athlete" : "Loading…");
                             const timeAgo = session.createdAt
                               ? formatTimeAgo(session.createdAt)
                               : "";
@@ -1057,14 +939,19 @@ export default function HomeV2() {
                     </div>
                   </details>
                 )}
-              </>
-            )}
           </div>
         )}
 
         {/* Athlete View - V2 Athletic Minimalism */}
-        {!isCoach && profile && (
+        {!isCoach && (
           <div className="space-y-4">
+            {profile === undefined && <p role="status">Loading your lifts…</p>}
+            {profile === null && (
+              <div role="alert">Couldn’t load your training profile.
+                <button className="ml-3 min-h-touch underline" onClick={() => setProfile(undefined)}>Try again</button>
+                <button className="ml-3 min-h-touch underline" onClick={() => navigate("/profile")}>Open profile</button>
+              </div>
+            )}
             {showCheckinPanel && (
               <div className="rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1184,12 +1071,12 @@ export default function HomeV2() {
             <div className="flex items-end flex-wrap justify-between gap-2">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-v2-accent-300">{dateLabel}</div>
-                <h1 className="font-v2-heading break-words mt-1">Hi, {profile.firstName || "Athlete"}</h1>
+                <h1 className="font-v2-heading break-words mt-1">{profile ? "Hi, " + (profile.firstName || "Athlete") : "Daily training"}</h1>
               </div>
               <button className="min-h-touch font-semibold text-v2-accent-300 underline underline-offset-4"
                 onClick={() => navigate("/program-outline")}>Daily lifts</button>
             </div>
-            {scheduledLift && (
+            {profile && scheduledLift && (
               <section className="varsity-banner">
                 <p className="text-sm font-semibold">Today · Cycle {getLiftStatus(scheduledLift).cycle} · Week {getLiftStatus(scheduledLift).week}</p>
                 <h2 className="varsity-heading text-4xl my-2">{LIFT_NAMES[scheduledLift]}</h2>
@@ -1214,7 +1101,7 @@ export default function HomeV2() {
                 <span className="text-lg font-bold">Accessories</span>
               </button>
             </div>
-            <section>
+            {profile && <section>
               <h2 className="varsity-heading text-2xl py-2">Choose a lift</h2>
               {(["squat","bench","deadlift"] as Lift[]).map((lift) => {
                 const { week, cycle } = getLiftStatus(lift);
@@ -1231,7 +1118,7 @@ export default function HomeV2() {
                   </button>
                 );
               })}
-            </section>
+            </section>}
 
             {/* Quick Links - only show if TMs are set */}
             {(profile?.tm?.squat || profile?.tm?.bench || profile?.tm?.deadlift) && (
