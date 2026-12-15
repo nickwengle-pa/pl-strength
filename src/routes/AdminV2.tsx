@@ -42,7 +42,7 @@ const formatCodeStatusLine = (slot: StaffCodeSlotStatus): string => {
       ? `Updated ${date} by ${slot.updatedByName}`
       : `Updated ${date}`;
   }
-  return slot.configured ? "Using initial server code" : "Not configured yet";
+  return slot.configured ? "Using the code set at deploy" : "Not configured yet";
 };
 
 const SectionCard: React.FC<{
@@ -87,6 +87,7 @@ export default function AdminV2() {
   const [accessHistory, setAccessHistory] = useState<AccessHistory[]>([]);
   const [codesStatus, setCodesStatus] = useState<StaffCodesStatus | null>(null);
   const [codesStatusLoading, setCodesStatusLoading] = useState(false);
+  const [codesStatusError, setCodesStatusError] = useState<string | null>(null);
   const [coachCodeDraft, setCoachCodeDraft] = useState("");
   const [coachCodeConfirm, setCoachCodeConfirm] = useState("");
   const [adminCodeDraft, setAdminCodeDraft] = useState("");
@@ -170,16 +171,25 @@ export default function AdminV2() {
     let active = true;
     if (!user || !admin) {
       setCodesStatus(null);
+      setCodesStatusError(null);
       setCodesStatusLoading(false);
       return;
     }
     setCodesStatusLoading(true);
+    setCodesStatusError(null);
     getStaffCodesStatus()
       .then((status) => {
         if (active) setCodesStatus(status);
       })
-      .catch(() => {
-        if (active) setCodesStatus(null);
+      .catch((err: unknown) => {
+        if (!active) return;
+        console.warn("Failed to load sign-in code status", err);
+        setCodesStatus(null);
+        setCodesStatusError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Could Not Reach Sign-In Code Settings. Try Again In A Moment."
+        );
       })
       .finally(() => {
         if (active) setCodesStatusLoading(false);
@@ -227,6 +237,7 @@ export default function AdminV2() {
         target === "coach" ? { coachCode: value } : { adminCode: value }
       );
       setCodesStatus(result.status);
+      setCodesStatusError(null);
       if (target === "coach") {
         setCoachCodeDraft("");
         setCoachCodeConfirm("");
@@ -426,9 +437,11 @@ export default function AdminV2() {
               <button
                 type="button"
                 onClick={() => setShowCodes((value) => !value)}
+                aria-pressed={showCodes}
+                title="Shows or hides the new codes you type below. Current codes are never shown."
                 className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 px-3 py-1.5 font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-200 transition duration-v2-quick hover:bg-v2-surface-800"
               >
-                {showCodes ? "Hide Codes" : "Show Codes"}
+                {showCodes ? "Hide Typing" : "Show Typing"}
               </button>
             }
           >
@@ -436,9 +449,18 @@ export default function AdminV2() {
               <p className="text-xs text-v2-ink-400">
                 Change the Coach code or the Admin code independently from any admin login. Codes
                 are not case sensitive, must be 6–32 characters with both letters and numbers, and
-                cannot match each other. Stored hashed on the server — existing codes are never
-                displayed.
+                cannot match each other.
               </p>
+              <p className="text-xs text-v2-ink-400">
+                The current codes cannot be shown here: the server keeps only a scrambled copy. If
+                nobody remembers the Coach code, set a new one below and share it with your coaches.
+                Coaches who are already signed in stay signed in.
+              </p>
+              {codesStatusError && (
+                <div className="rounded-v2-sm border border-v2-danger-600/60 bg-v2-danger-600/10 px-3.5 py-2.5 text-xs text-v2-danger-300">
+                  Could not load code status: {codesStatusError}
+                </div>
+              )}
 
               {/* Coach Code form */}
               <form
@@ -457,6 +479,8 @@ export default function AdminV2() {
                       ? "Checking status…"
                       : codesStatus
                       ? formatCodeStatusLine(codesStatus.coach)
+                      : codesStatusError
+                      ? "Status unavailable"
                       : "Server-managed"}
                   </div>
                 </div>
@@ -540,6 +564,8 @@ export default function AdminV2() {
                       ? "Checking status…"
                       : codesStatus
                       ? formatCodeStatusLine(codesStatus.admin)
+                      : codesStatusError
+                      ? "Status unavailable"
                       : "Server-managed"}
                   </div>
                 </div>
