@@ -56,10 +56,10 @@ const makeWorld = ({ users = {}, tokenError = null, rolesWriteError = null } = {
   const ref = (path) => ({
     path,
     get: async () => ({ exists: docs.has(path), data: () => docs.get(path) }),
-    set: async (data) => {
+    set: async (data, options) => {
       if (rolesWriteError && path.startsWith("roles/")) throw rolesWriteError;
       calls.push(`set:${path}`);
-      docs.set(path, data);
+      docs.set(path, options?.merge ? { ...(docs.get(path) || {}), ...data } : data);
     },
   });
   const db = {
@@ -81,12 +81,13 @@ const makeWorld = ({ users = {}, tokenError = null, rolesWriteError = null } = {
       now: () => clock.now,
       warn: (message) => warnings.push(message),
     });
-  const makeManage = (codes) =>
+  const makeManage = (codes, viewKey = "") =>
     createManageStaffCodes({
       auth,
       db,
       FieldValue: { serverTimestamp: () => "ts", delete: () => "del" },
       getCodes: () => codes,
+      getViewKey: () => viewKey,
       now: () => clock.now,
       warn: (message) => warnings.push(message),
     });
@@ -439,5 +440,94 @@ describe("manageStaffCodes (admin in-app code rotation)", () => {
       manage({ action: "update", adminCode: "newcoach27" }, { auth: adminSession() }),
       coded("invalid-argument")
     );
+  });
+  const VIEW_KEY = "a-long-random-view-key-for-tests";
+
+  test("an admin can view a coach code that comes from Secret Manager, and the look is recorded", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage({ coach: "rightcode7", admin: "ADMINCODE42" }, VIEW_KEY);
+
+    const status = await manage({ action: "status" }, { auth: adminSession() });
+    assert.equal(status.status.coach.viewable, true);
+
+    world.clock.now = 2_000_000;
+    const res = await manage({ action: "viewCoach" }, { auth: adminSession() });
+    assert.equal(res.coachCode, "RIGHTCODE7");
+    assert.equal(res.status.coach.viewedByName, "Head Coach");
+    assert.equal(res.status.coach.viewedAtMs, 2_000_000);
+    assert.equal(JSON.stringify(res).includes("ADMINCODE42"), false);
+    const stored = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
+    assert.equal(stored.coachViewedBy, "admin-1");
+    // A view record alone must not turn the coach code into a custom one.
+    assert.equal((await manage({ action: "status" }, { auth: adminSession() })).status.coach.source, "secret");
+  });
+
+  test("only a verified admin session can view the coach code", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD, VIEW_KEY);
+    await assert.rejects(manage({ action: "viewCoach" }, {}), coded("permission-denied"));
+    await assert.rejects(
+      manage({ action: "viewCoach" }, { auth: adminSession("admin-1", { [ADMIN_SESSION_CLAIM]: false }) }),
+      coded("permission-denied")
+    );
+    await assert.rejects(
+      manage({ action: "viewCoach" }, { auth: adminSession("admin-1", { firebase: { sign_in_provider: "password" } }) }),
+      coded("permission-denied")
+    );
+  });
+
+  test("a coach code set in the app is stored sealed, never in plain text, and can be viewed", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD, VIEW_KEY);
+    const signIn = world.make(GOOD);
+
+    await manage({ action: "update", coachCode: "dragons27" }, { auth: adminSession() });
+    const stored = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
+    assert.ok(stored.coachView?.data);
+    assert.equal(JSON.stringify(stored).includes("DRAGONS27"), false);
+    assert.equal(JSON.stringify(stored).includes("dragons27"), false);
+
+    const res = await manage({ action: "viewCoach" }, { auth: adminSession() });
+    assert.equal(res.coachCode, "DRAGONS27");
+    assert.equal(res.status.coach.viewable, true);
+
+    // Changing only the admin code keeps the coach copy; the admin code is never sealed.
+    await manage({ action: "update", adminCode: "BossKey99" }, { auth: adminSession() });
+    const after = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
+    assert.equal(after.adminView, undefined);
+    assert.equal((await manage({ action: "viewCoach" }, { auth: adminSession() })).coachCode, "DRAGONS27");
+    assert.deepEqual((await signIn(pat("dragons27"), { ip: "1.2.3.4" })).roles, ["coach"]);
+  });
+
+  test("without the key, codes still change and sign-in works, but the coach code cannot be viewed", async () => {
+    const world = makeAdminWorld();
+    const withKey = world.makeManage(GOOD, VIEW_KEY);
+    const noKey = world.makeManage(GOOD, "");
+    const signIn = world.make(GOOD);
+
+    await withKey({ action: "update", coachCode: "OLDCOACH27" }, { auth: adminSession() });
+    const res = await noKey({ action: "update", coachCode: "NEWCOACH27" }, { auth: adminSession() });
+    assert.equal(res.status.coach.viewable, false);
+    // The copy of the old code is gone, so it can never be shown as the current one.
+    const stored = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
+    assert.equal(stored.coachView, undefined);
+    await assert.rejects(withKey({ action: "viewCoach" }, { auth: adminSession() }), coded("failed-precondition"));
+    assert.deepEqual((await signIn(pat("newcoach27"), { ip: "1.2.3.4" })).roles, ["coach"]);
+  });
+
+  test("a sealed copy does not open with another key or next to another code's hash", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD, VIEW_KEY);
+    await manage({ action: "update", coachCode: "DRAGONS27" }, { auth: adminSession() });
+
+    const otherKey = world.makeManage(GOOD, "some-other-long-view-key");
+    await assert.rejects(otherKey({ action: "viewCoach" }, { auth: adminSession() }), coded("failed-precondition"));
+
+    const path = `${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`;
+    const sealed = world.docs.get(path).coachView;
+    await manage({ action: "update", coachCode: "TIGERS2027" }, { auth: adminSession() });
+    // Put the old copy back beside the new hash: it must not open.
+    world.docs.set(path, { ...world.docs.get(path), coachView: sealed });
+    await assert.rejects(manage({ action: "viewCoach" }, { auth: adminSession() }), coded("failed-precondition"));
   });
 });

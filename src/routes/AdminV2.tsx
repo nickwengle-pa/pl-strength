@@ -11,6 +11,7 @@ import {
   formatTeamLabel,
   getStaffCodesStatus,
   updateStaffCodes,
+  viewCoachCode,
   type AccessHistory,
   type StaffCodeSlotStatus,
   type StaffCodesStatus,
@@ -88,6 +89,9 @@ export default function AdminV2() {
   const [codesStatus, setCodesStatus] = useState<StaffCodesStatus | null>(null);
   const [codesStatusLoading, setCodesStatusLoading] = useState(false);
   const [codesStatusError, setCodesStatusError] = useState<string | null>(null);
+  const [revealedCoachCode, setRevealedCoachCode] = useState<string | null>(null);
+  const [viewingCoachCode, setViewingCoachCode] = useState(false);
+  const [coachViewError, setCoachViewError] = useState<string | null>(null);
   const [coachCodeDraft, setCoachCodeDraft] = useState("");
   const [coachCodeConfirm, setCoachCodeConfirm] = useState("");
   const [adminCodeDraft, setAdminCodeDraft] = useState("");
@@ -199,6 +203,35 @@ export default function AdminV2() {
     };
   }, [user, admin]);
 
+  // The code stays on screen for a minute at most, and only in memory.
+  useEffect(() => {
+    if (!revealedCoachCode) return;
+    const timer = window.setTimeout(() => setRevealedCoachCode(null), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [revealedCoachCode]);
+
+  useEffect(() => {
+    if (!admin) setRevealedCoachCode(null);
+  }, [admin]);
+
+  const handleViewCoachCode = async () => {
+    setViewingCoachCode(true);
+    setCoachViewError(null);
+    try {
+      const result = await viewCoachCode();
+      setRevealedCoachCode(result.coachCode);
+      setCodesStatus(result.status);
+      setCodesStatusError(null);
+    } catch (err) {
+      setRevealedCoachCode(null);
+      setCoachViewError(
+        err instanceof Error && err.message ? err.message : "Could Not Show The Coach Code."
+      );
+    } finally {
+      setViewingCoachCode(false);
+    }
+  };
+
   const trimmedCoachCode = coachCodeDraft.trim();
   const trimmedAdminCode = adminCodeDraft.trim();
 
@@ -239,6 +272,8 @@ export default function AdminV2() {
       setCodesStatus(result.status);
       setCodesStatusError(null);
       if (target === "coach") {
+        setRevealedCoachCode(null);
+        setCoachViewError(null);
         setCoachCodeDraft("");
         setCoachCodeConfirm("");
         setCoachNotice({
@@ -452,9 +487,9 @@ export default function AdminV2() {
                 cannot match each other.
               </p>
               <p className="text-xs text-v2-ink-400">
-                The current codes cannot be shown here: the server keeps only a scrambled copy. If
-                nobody remembers the Coach code, set a new one below and share it with your coaches.
-                Coaches who are already signed in stay signed in.
+                Use View Current Code to look up the Coach code (each look is recorded). The Admin
+                code is never shown: if it is lost, another admin can set a new one. Coaches who are
+                already signed in stay signed in when a code changes.
               </p>
               {codesStatusError && (
                 <div className="rounded-v2-sm border border-v2-danger-600/60 bg-v2-danger-600/10 px-3.5 py-2.5 text-xs text-v2-danger-300">
@@ -483,6 +518,55 @@ export default function AdminV2() {
                       ? "Status unavailable"
                       : "Server-managed"}
                   </div>
+                </div>
+                <div className="space-y-2 rounded-v2-sm border border-v2-surface-800 bg-v2-surface-900 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {revealedCoachCode ? (
+                      <span
+                        className="font-v2-mono text-lg tracking-[0.2em] text-v2-ink-50"
+                        aria-label="Current coach code"
+                      >
+                        {revealedCoachCode}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-v2-ink-400">
+                        {codesStatus?.coach.viewable === false
+                          ? "This code was set before it could be viewed. Set a new Coach code below to make it viewable."
+                          : "Current Coach code is hidden."}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (revealedCoachCode) {
+                          setRevealedCoachCode(null);
+                        } else {
+                          void handleViewCoachCode();
+                        }
+                      }}
+                      disabled={viewingCoachCode || (!revealedCoachCode && codesStatus?.coach.viewable === false)}
+                      className="min-h-touch rounded-v2-sm border border-v2-surface-700 bg-v2-surface-950 px-3 py-1.5 font-v2-heading text-[11px] uppercase tracking-[0.18em] text-v2-ink-200 transition duration-v2-quick hover:bg-v2-surface-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {viewingCoachCode
+                        ? "Loading…"
+                        : revealedCoachCode
+                        ? "Hide Code"
+                        : "View Current Code"}
+                    </button>
+                  </div>
+                  {codesStatus?.coach.viewedAtMs ? (
+                    <p className="text-[11px] text-v2-ink-500">
+                      Last viewed{" "}
+                      {new Date(codesStatus.coach.viewedAtMs).toLocaleString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                      {codesStatus.coach.viewedByName ? ` by ${codesStatus.coach.viewedByName}` : ""}
+                    </p>
+                  ) : null}
+                  {coachViewError && <p className="text-xs text-v2-danger-300">{coachViewError}</p>}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1">

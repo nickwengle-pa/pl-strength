@@ -2039,8 +2039,15 @@ export type StaffCodeSlotStatus = {
   updatedByName: string | null;
 };
 
+export type CoachCodeViewStatus = {
+  /** False when the current coach code was set before it could be viewed. */
+  viewable?: boolean;
+  viewedAtMs?: number | null;
+  viewedByName?: string | null;
+};
+
 export type StaffCodesStatus = {
-  coach: StaffCodeSlotStatus;
+  coach: StaffCodeSlotStatus & CoachCodeViewStatus;
   admin: StaffCodeSlotStatus;
 };
 
@@ -2081,6 +2088,13 @@ const callManageStaffCodes = async <TResponse>(payload: Record<string, unknown>)
 export async function getStaffCodesStatus(): Promise<StaffCodesStatus> {
   const data = await callManageStaffCodes<{ status: StaffCodesStatus }>({ action: "status" });
   return data.status;
+}
+
+/** Admin only. The code is returned once; do not store it anywhere. */
+export async function viewCoachCode(): Promise<{ coachCode: string; status: StaffCodesStatus }> {
+  return callManageStaffCodes<{ coachCode: string; status: StaffCodesStatus }>({
+    action: "viewCoach",
+  });
 }
 
 export async function updateStaffCodes(options: {

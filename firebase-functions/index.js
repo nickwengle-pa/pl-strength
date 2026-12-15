@@ -521,6 +521,12 @@ exports.autoApproveJuniorHighAttendanceCheckin = functions.firestore
 //   firebase functions:secrets:set ADMIN_COACH_PASSCODE --project pl-strength
 const COACH_PASSCODE = defineSecret("COACH_PASSCODE");
 const ADMIN_COACH_PASSCODE = defineSecret("ADMIN_COACH_PASSCODE");
+// Key that seals the viewable copy of the coach code (Team Admin > View Coach
+// Code). Any long random text, at least 16 characters; set it once:
+//   firebase functions:secrets:set STAFF_CODE_KEY --project pl-strength
+// Changing it later only means the current coach code must be set again
+// before it can be viewed. Sign-in never uses it.
+const STAFF_CODE_KEY = defineSecret("STAFF_CODE_KEY");
 
 const runCoachSignIn = createCoachSignIn({
   auth: getAuth(),
@@ -541,6 +547,7 @@ const runManageStaffCodes = createManageStaffCodes({
     coach: COACH_PASSCODE.value(),
     admin: ADMIN_COACH_PASSCODE.value(),
   }),
+  getViewKey: () => STAFF_CODE_KEY.value(),
   warn: (message, details) => functions.logger.warn(message, details || {}),
 });
 
@@ -578,7 +585,7 @@ exports.coachSignIn = onCall(
 
 exports.manageStaffCodes = onCall(
   {
-    secrets: [COACH_PASSCODE, ADMIN_COACH_PASSCODE],
+    secrets: [COACH_PASSCODE, ADMIN_COACH_PASSCODE, STAFF_CODE_KEY],
     maxInstances: 5,
   },
   async (request) => {

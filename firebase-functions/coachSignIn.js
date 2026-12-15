@@ -158,6 +158,72 @@ const verifyHashedCode = (entered, entry) => {
   return crypto.timingSafeEqual(derived, expected);
 };
 
+/**
+ * Viewable copy of the coach code, so an admin can look it up instead of
+ * resetting it for everyone. The admin code is never kept this way.
+ *
+ * The copy is sealed with AES-256-GCM under a key from Secret Manager
+ * (STAFF_CODE_KEY), so the Firestore document, its backups and anyone with
+ * only database access still see no usable code. The coach hash's salt is the
+ * additional authenticated data, so a copy only opens next to the hash it was
+ * written with; a copy left over from an older code fails to open instead of
+ * showing the wrong code.
+ */
+const VIEW_KEY_MIN_LENGTH = 16;
+const VIEW_KEY_CONTEXT = "pl-strength staff code view v1|";
+
+const deriveViewKey = (rawKey) => {
+  if (typeof rawKey !== "string" || rawKey.trim().length < VIEW_KEY_MIN_LENGTH) return null;
+  return crypto.createHash("sha256").update(VIEW_KEY_CONTEXT + rawKey.trim()).digest();
+};
+
+const viewAad = (hashEntry) => Buffer.from(`coach:${hashEntry.salt}`, "utf8");
+
+const sealCoachCode = (normalizedCode, hashEntry, key) => {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(viewAad(hashEntry));
+  const data = Buffer.concat([cipher.update(normalizedCode, "utf8"), cipher.final()]);
+  return {
+    v: 1,
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    data: data.toString("base64"),
+  };
+};
+
+const isValidSealed = (entry) =>
+  Boolean(
+    entry &&
+      typeof entry === "object" &&
+      entry.v === 1 &&
+      typeof entry.iv === "string" &&
+      typeof entry.tag === "string" &&
+      typeof entry.data === "string"
+  );
+
+/** The sealed code, or null if it is missing, tampered with, or from another code. */
+const openCoachCode = (sealed, hashEntry, key) => {
+  if (!key || !isValidSealed(sealed) || !isValidStoredHash(hashEntry)) return null;
+  try {
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      key,
+      Buffer.from(sealed.iv, "base64")
+    );
+    decipher.setAAD(viewAad(hashEntry));
+    decipher.setAuthTag(Buffer.from(sealed.tag, "base64"));
+    const code = Buffer.concat([
+      decipher.update(Buffer.from(sealed.data, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    // Belt and braces: only ever show a code the live hash accepts.
+    return verifyHashedCode(code, hashEntry) ? code : null;
+  } catch {
+    return null;
+  }
+};
+
 const toMillis = (value) => {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (value && typeof value.toMillis === "function") return value.toMillis();
@@ -529,6 +595,16 @@ function createCoachSignIn({ auth, db, FieldValue, getCodes, now = Date.now, war
 const formatPasscodeStatus = (override, fallback) => ({
   coach: {
     source: isValidStoredHash(override?.coach) ? "custom" : "secret",
+    // Whether "View Coach Code" can work: a code from Secret Manager always
+    // can; one set in the app only if it was saved with a viewable copy.
+    viewable: isValidStoredHash(override?.coach)
+      ? isValidSealed(override?.coachView)
+      : isUsableCode(normalizeCode(fallback?.coach)),
+    viewedAtMs: toMillis(override?.coachViewedAt),
+    viewedByName:
+      typeof override?.coachViewedByName === "string" && override.coachViewedByName
+        ? override.coachViewedByName
+        : null,
     configured: isValidStoredHash(override?.coach) || isUsableCode(normalizeCode(fallback?.coach)),
     updatedAtMs: toMillis(override?.coachUpdatedAt),
     updatedByName:
@@ -571,7 +647,23 @@ const explainUnusableCode = (label, raw) => {
  * Mirrors firestore.rules `isAdmin()` AND checks live Auth custom claims so a
  * downgraded account is rejected immediately without waiting for token expiry.
  */
-function createManageStaffCodes({ auth, db, FieldValue, getCodes, now = Date.now, warn = () => {} }) {
+function createManageStaffCodes({
+  auth,
+  db,
+  FieldValue,
+  getCodes,
+  getViewKey = () => "",
+  now = Date.now,
+  warn = () => {},
+}) {
+  const readViewKey = () => {
+    try {
+      return deriveViewKey(getViewKey());
+    } catch {
+      return null;
+    }
+  };
+
   const assertVerifiedAdmin = async (authContext) => {
     const uid = authContext?.uid;
     const token = authContext?.token;
@@ -621,6 +713,53 @@ function createManageStaffCodes({ auth, db, FieldValue, getCodes, now = Date.now
       const snap = await docRef.get();
       const override = snap.exists ? snap.data() || {} : {};
       return { status: formatPasscodeStatus(override, getCodes()) };
+    }
+
+    if (action === "viewcoach") {
+      const snap = await docRef.get();
+      const override = snap.exists ? snap.data() || {} : {};
+      let code = "";
+      if (isValidStoredHash(override.coach)) {
+        code = openCoachCode(override.coachView, override.coach, readViewKey()) || "";
+      } else {
+        const secretCoach = normalizeCode(getCodes()?.coach);
+        code = isUsableCode(secretCoach) ? secretCoach : "";
+      }
+      if (!code) {
+        throw new CoachSignInError(
+          "failed-precondition",
+          "The Current Coach Code Cannot Be Shown. Set A New Coach Code Below And It Will Be Viewable From Then On."
+        );
+      }
+      const timestamp = now();
+      try {
+        await docRef.set(
+          {
+            coachViewedAt: timestamp,
+            coachViewedBy: admin.uid,
+            coachViewedByName: admin.displayName,
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        // Showing the code matters more than the note of who looked.
+        warn("manageStaffCodes could not record a coach code view", {
+          errorDetail: err?.message ?? String(err),
+        });
+      }
+      warn("manageStaffCodes: coach code viewed", { uid: admin.uid });
+      return {
+        coachCode: code,
+        status: formatPasscodeStatus(
+          {
+            ...override,
+            coachViewedAt: timestamp,
+            coachViewedBy: admin.uid,
+            coachViewedByName: admin.displayName,
+          },
+          getCodes()
+        ),
+      };
     }
 
     if (action !== "update") {
@@ -684,6 +823,14 @@ function createManageStaffCodes({ auth, db, FieldValue, getCodes, now = Date.now
       };
       if (nextCoachHash) {
         nextDoc.coach = nextCoachHash;
+        const viewKey = readViewKey();
+        if (viewKey) {
+          nextDoc.coachView = sealCoachCode(nextCoach, nextCoachHash, viewKey);
+        } else {
+          // Sign-in still works; only "View Coach Code" will not.
+          delete nextDoc.coachView;
+          warn("manageStaffCodes: STAFF_CODE_KEY is not set, so the new coach code cannot be viewed later");
+        }
         nextDoc.coachUpdatedAt = timestamp;
         nextDoc.coachUpdatedBy = admin.uid;
         nextDoc.coachUpdatedByName = admin.displayName;
