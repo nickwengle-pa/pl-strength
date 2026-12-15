@@ -17,7 +17,7 @@ const root = resolve(here, "..");
 // Secret Manager and are never written to disk.
 // Written every run so it always matches tests/helpers.mjs.
 const secretFile = resolve(root, "firebase-functions/.secret.local");
-writeFileSync(secretFile, "COACH_PASSCODE=TESTCOACH1\nADMIN_COACH_PASSCODE=TESTADMIN2\n");
+writeFileSync(secretFile, "COACH_PASSCODE=TESTCOACH1\nADMIN_COACH_PASSCODE=TESTADMIN2\nSTAFF_CODE_KEY=emulator-only-view-key-0123456789abcdef\n");
 
 // firebase-functions/node_modules is committed from Windows, so its launcher
 // has no execute bit on macOS/Linux and the emulator cannot start it.

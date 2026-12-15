@@ -26,7 +26,8 @@ Authoritative guide for AI coding agents and human contributors working on **PL 
 ## 3. Non-Negotiable Invariants
 1. **Security & Roles**:
    - Coach/admin privileges come **strictly from Firebase Auth Custom Claims** issued by `coachSignIn` (`sign_in_provider == "custom"`, `staffSession == 2`, `coach == true`, plus `adminSession == true` for admin). Never trust browser-written `roles/{uid}` documents for authorization.
-   - Never bundle passcodes or API keys in `VITE_*` env vars or client code. All secrets live in Firebase Secret Manager (`COACH_PASSCODE`, `ADMIN_COACH_PASSCODE`, `ANTHROPIC_API_KEY`).
+   - Never bundle passcodes or API keys in `VITE_*` env vars or client code. All secrets live in Firebase Secret Manager (`COACH_PASSCODE`, `ADMIN_COACH_PASSCODE`, `STAFF_CODE_KEY`, `ANTHROPIC_API_KEY`).
+   - Sign-in codes changed in Team Admin are stored as scrypt hashes in `serverConfig/passcodes` (server only). The coach code alone also keeps a copy sealed with AES-256-GCM under `STAFF_CODE_KEY` (32+ random characters), so a verified admin session can view it via `manageStaffCodes` `viewCoach`; every view is recorded in `staffCodeViews` (server only). The admin code is never viewable.
    - Keep `build.sourcemap: false` in `vite.config.ts` so source maps are never published to `dist/`.
 2. **Student Privacy (FERPA-conscious AI)**:
    - Never transmit student names, emails, UIDs, or passcodes to Anthropic. All AI inputs must pass through strict numeric/categorical allowlists (`sanitizeMetrics`, `sanitizeProgressionInput`, `sanitizeRosterSnapshot`) and use `{{NAME}}` or `{{A01}}` placeholders interpolated locally in the browser.
