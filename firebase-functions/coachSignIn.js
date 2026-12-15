@@ -169,19 +169,26 @@ const verifyHashedCode = (entered, entry) => {
  * written with; a copy left over from an older code fails to open instead of
  * showing the wrong code.
  */
-const VIEW_KEY_MIN_LENGTH = 16;
-const VIEW_KEY_CONTEXT = "pl-strength staff code view v1|";
+// The key must be machine-random (e.g. 32 random bytes, base64), not a phrase:
+// someone holding a Firestore export could otherwise guess it offline.
+const VIEW_KEY_MIN_LENGTH = 32;
+const VIEW_KEY_INFO = "pl-strength staff code view v1";
+const GCM_IV_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+const CODE_VIEWS_COLLECTION = "staffCodeViews";
 
 const deriveViewKey = (rawKey) => {
   if (typeof rawKey !== "string" || rawKey.trim().length < VIEW_KEY_MIN_LENGTH) return null;
-  return crypto.createHash("sha256").update(VIEW_KEY_CONTEXT + rawKey.trim()).digest();
+  return Buffer.from(
+    crypto.hkdfSync("sha256", Buffer.from(rawKey.trim(), "utf8"), Buffer.alloc(0), VIEW_KEY_INFO, 32)
+  );
 };
 
 const viewAad = (hashEntry) => Buffer.from(`coach:${hashEntry.salt}`, "utf8");
 
 const sealCoachCode = (normalizedCode, hashEntry, key) => {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const iv = crypto.randomBytes(GCM_IV_BYTES);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
   cipher.setAAD(viewAad(hashEntry));
   const data = Buffer.concat([cipher.update(normalizedCode, "utf8"), cipher.final()]);
   return {
@@ -206,13 +213,14 @@ const isValidSealed = (entry) =>
 const openCoachCode = (sealed, hashEntry, key) => {
   if (!key || !isValidSealed(sealed) || !isValidStoredHash(hashEntry)) return null;
   try {
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      key,
-      Buffer.from(sealed.iv, "base64")
-    );
+    const iv = Buffer.from(sealed.iv, "base64");
+    const tag = Buffer.from(sealed.tag, "base64");
+    if (iv.length !== GCM_IV_BYTES || tag.length !== GCM_TAG_BYTES) return null;
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, {
+      authTagLength: GCM_TAG_BYTES,
+    });
     decipher.setAAD(viewAad(hashEntry));
-    decipher.setAuthTag(Buffer.from(sealed.tag, "base64"));
+    decipher.setAuthTag(tag);
     const code = Buffer.concat([
       decipher.update(Buffer.from(sealed.data, "base64")),
       decipher.final(),
@@ -692,7 +700,7 @@ function createManageStaffCodes({
       );
     }
     const claims = userRecord?.customClaims || {};
-    if (claims.coach !== true || claims.admin !== true) {
+    if (userRecord?.disabled === true || claims.coach !== true || claims.admin !== true) {
       throw new CoachSignInError(
         "permission-denied",
         "Your Account No Longer Has Admin Access. Sign In Again With The Admin Code."
@@ -716,49 +724,47 @@ function createManageStaffCodes({
     }
 
     if (action === "viewcoach") {
-      const snap = await docRef.get();
-      const override = snap.exists ? snap.data() || {} : {};
-      let code = "";
-      if (isValidStoredHash(override.coach)) {
-        code = openCoachCode(override.coachView, override.coach, readViewKey()) || "";
-      } else {
-        const secretCoach = normalizeCode(getCodes()?.coach);
-        code = isUsableCode(secretCoach) ? secretCoach : "";
-      }
-      if (!code) {
+      // Read and record in one transaction: the code shown is the one the
+      // record sits beside, and no code is shown without a record of who looked.
+      const viewKey = readViewKey();
+      const timestamp = now();
+      const result = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        const override = snap.exists ? snap.data() || {} : {};
+        let code = "";
+        if (isValidStoredHash(override.coach)) {
+          code = openCoachCode(override.coachView, override.coach, viewKey) || "";
+        } else {
+          const secretCoach = normalizeCode(getCodes()?.coach);
+          code = isUsableCode(secretCoach) ? secretCoach : "";
+        }
+        if (!code) return null;
+        const nextDoc = {
+          ...override,
+          coachViewedAt: timestamp,
+          coachViewedBy: admin.uid,
+          coachViewedByName: admin.displayName,
+        };
+        tx.set(docRef, nextDoc);
+        // Append-only trail (server only: no rule opens this collection).
+        tx.set(db.collection(CODE_VIEWS_COLLECTION).doc(`${timestamp}-${admin.uid}`), {
+          action: "viewCoach",
+          at: timestamp,
+          uid: admin.uid,
+          name: admin.displayName,
+        });
+        return { code, nextDoc };
+      });
+      if (!result) {
         throw new CoachSignInError(
           "failed-precondition",
           "The Current Coach Code Cannot Be Shown. Set A New Coach Code Below And It Will Be Viewable From Then On."
         );
       }
-      const timestamp = now();
-      try {
-        await docRef.set(
-          {
-            coachViewedAt: timestamp,
-            coachViewedBy: admin.uid,
-            coachViewedByName: admin.displayName,
-          },
-          { merge: true }
-        );
-      } catch (err) {
-        // Showing the code matters more than the note of who looked.
-        warn("manageStaffCodes could not record a coach code view", {
-          errorDetail: err?.message ?? String(err),
-        });
-      }
       warn("manageStaffCodes: coach code viewed", { uid: admin.uid });
       return {
-        coachCode: code,
-        status: formatPasscodeStatus(
-          {
-            ...override,
-            coachViewedAt: timestamp,
-            coachViewedBy: admin.uid,
-            coachViewedByName: admin.displayName,
-          },
-          getCodes()
-        ),
+        coachCode: result.code,
+        status: formatPasscodeStatus(result.nextDoc, getCodes()),
       };
     }
 
@@ -823,6 +829,10 @@ function createManageStaffCodes({
       };
       if (nextCoachHash) {
         nextDoc.coach = nextCoachHash;
+        // "Last viewed" belongs to the old code.
+        delete nextDoc.coachViewedAt;
+        delete nextDoc.coachViewedBy;
+        delete nextDoc.coachViewedByName;
         const viewKey = readViewKey();
         if (viewKey) {
           nextDoc.coachView = sealCoachCode(nextCoach, nextCoachHash, viewKey);
@@ -860,6 +870,7 @@ module.exports = {
   ATTEMPTS_COLLECTION,
   SERVER_CONFIG_COLLECTION,
   PASSCODES_DOC_ID,
+  CODE_VIEWS_COLLECTION,
   ATTEMPT_WINDOW_MS,
   MAX_FAILED_ATTEMPTS,
   MIN_CODE_LENGTH,

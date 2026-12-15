@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const {
   ADMIN_SESSION_CLAIM,
   ATTEMPT_WINDOW_MS,
+  CODE_VIEWS_COLLECTION,
   MAX_FAILED_ATTEMPTS,
   PASSCODES_DOC_ID,
   SERVER_CONFIG_COLLECTION,
@@ -458,6 +459,12 @@ describe("manageStaffCodes (admin in-app code rotation)", () => {
     assert.equal(JSON.stringify(res).includes("ADMINCODE42"), false);
     const stored = world.docs.get(`${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`);
     assert.equal(stored.coachViewedBy, "admin-1");
+    assert.deepEqual(world.docs.get(`${CODE_VIEWS_COLLECTION}/2000000-admin-1`), {
+      action: "viewCoach",
+      at: 2_000_000,
+      uid: "admin-1",
+      name: "Head Coach",
+    });
     // A view record alone must not turn the coach code into a custom one.
     assert.equal((await manage({ action: "status" }, { auth: adminSession() })).status.coach.source, "secret");
   });
@@ -520,7 +527,7 @@ describe("manageStaffCodes (admin in-app code rotation)", () => {
     const manage = world.makeManage(GOOD, VIEW_KEY);
     await manage({ action: "update", coachCode: "DRAGONS27" }, { auth: adminSession() });
 
-    const otherKey = world.makeManage(GOOD, "some-other-long-view-key");
+    const otherKey = world.makeManage(GOOD, "some-other-long-view-key-0123456789abcdef");
     await assert.rejects(otherKey({ action: "viewCoach" }, { auth: adminSession() }), coded("failed-precondition"));
 
     const path = `${SERVER_CONFIG_COLLECTION}/${PASSCODES_DOC_ID}`;
@@ -529,5 +536,35 @@ describe("manageStaffCodes (admin in-app code rotation)", () => {
     // Put the old copy back beside the new hash: it must not open.
     world.docs.set(path, { ...world.docs.get(path), coachView: sealed });
     await assert.rejects(manage({ action: "viewCoach" }, { auth: adminSession() }), coded("failed-precondition"));
+  });
+  test("a new coach code clears the old code's 'last viewed' note", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD, VIEW_KEY);
+    await manage({ action: "viewCoach" }, { auth: adminSession() });
+    const res = await manage({ action: "update", coachCode: "TIGERS2027" }, { auth: adminSession() });
+    assert.equal(res.status.coach.viewedAtMs, null);
+    assert.equal(res.status.coach.viewedByName, null);
+  });
+
+  test("a disabled admin account cannot view the code", async () => {
+    const world = makeWorld({
+      users: {
+        "coach-gone@pl.strength": {
+          uid: "admin-1",
+          email: "coach-gone@pl.strength",
+          disabled: true,
+          customClaims: { coach: true, admin: true },
+        },
+      },
+    });
+    const manage = world.makeManage(GOOD, VIEW_KEY);
+    await assert.rejects(manage({ action: "viewCoach" }, { auth: adminSession() }), coded("permission-denied"));
+  });
+
+  test("a short view key is treated as no key", async () => {
+    const world = makeAdminWorld();
+    const manage = world.makeManage(GOOD, "too-short-key-123");
+    const res = await manage({ action: "update", coachCode: "TIGERS2027" }, { auth: adminSession() });
+    assert.equal(res.status.coach.viewable, false);
   });
 });

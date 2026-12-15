@@ -214,6 +214,15 @@ export default function AdminV2() {
     if (!admin) setRevealedCoachCode(null);
   }, [admin]);
 
+  useEffect(() => {
+    if (!revealedCoachCode) return;
+    const hideWhenAway = () => {
+      if (document.visibilityState === "hidden") setRevealedCoachCode(null);
+    };
+    document.addEventListener("visibilitychange", hideWhenAway);
+    return () => document.removeEventListener("visibilitychange", hideWhenAway);
+  }, [revealedCoachCode]);
+
   const handleViewCoachCode = async () => {
     setViewingCoachCode(true);
     setCoachViewError(null);
